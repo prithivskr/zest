@@ -40,3 +40,30 @@ bool Store::apply_delete(std::string_view key) {
 }
 
 void Store::apply_clear() { values_.clear(); }
+
+std::optional<Store::Value> Store::query_get(std::string_view key) const {
+  auto it = values_.find(std::string(key));
+  if (it == values_.end()) {
+    return std::nullopt;
+  }
+
+  return it->second;
+}
+
+std::optional<std::string> Store::query_get_string(std::string_view key) const {
+  return query_get<std::string>(key);
+}
+
+std::optional<int> Store::query_get_int(std::string_view key) const {
+  return query_get<int>(key);
+}
+
+std::optional<double> Store::query_get_double(std::string_view key) const {
+  return query_get<double>(key);
+}
+
+bool Store::query_exists(std::string_view key) const {
+  return values_.find(std::string(key)) != values_.end();
+}
+
+std::size_t Store::query_size() const { return values_.size(); }
