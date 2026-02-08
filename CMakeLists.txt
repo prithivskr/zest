@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(zest LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -10,7 +10,7 @@ add_library(zest_lib
   src/types/sorted_set.cpp
   src/kv/store.cpp
 )
-target_include_directories(zest_lib PUBLIC src/types src/kv)
+target_include_directories(zest_lib PUBLIC src src/types src/kv)
 
 include(CTest)
 

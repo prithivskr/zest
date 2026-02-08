@@ -3,11 +3,10 @@
 #include <utility>
 
 bool Store::apply_set(std::string_view key, Value value) {
-  const Key normalized_key(key);
-  auto it = values_.find(normalized_key);
+  auto it = values_.find(key);
 
   if (it == values_.end()) {
-    values_.emplace(normalized_key, std::move(value));
+    values_.emplace(std::string(key), std::move(value));
     return true;
   }
 
@@ -36,13 +35,19 @@ bool Store::apply_set(std::string_view key, double value) {
 }
 
 bool Store::apply_delete(std::string_view key) {
-  return values_.erase(std::string(key)) > 0;
+  auto it = values_.find(key);
+  if (it == values_.end()) {
+    return false;
+  }
+
+  values_.erase(it);
+  return true;
 }
 
 void Store::apply_clear() { values_.clear(); }
 
 std::optional<Store::Value> Store::query_get(std::string_view key) const {
-  auto it = values_.find(std::string(key));
+  auto it = values_.find(key);
   if (it == values_.end()) {
     return std::nullopt;
   }
@@ -63,7 +68,7 @@ std::optional<double> Store::query_get_double(std::string_view key) const {
 }
 
 bool Store::query_exists(std::string_view key) const {
-  return values_.find(std::string(key)) != values_.end();
+  return values_.find(key) != values_.end();
 }
 
 std::size_t Store::query_size() const { return values_.size(); }

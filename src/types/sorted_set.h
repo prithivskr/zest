@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/transparent_string.h"
+
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -73,7 +75,9 @@ private:
   int level_ = 1;
   std::size_t size_ = 0;
 
-  std::unordered_map<std::string, double> scores_;
+  std::unordered_map<std::string, double, zest::TransparentStringHash,
+                     zest::TransparentStringEqual>
+      scores_;
 
   mutable std::mt19937 rng_;
   mutable std::uniform_real_distribution<double> dist_{0.0, 1.0};

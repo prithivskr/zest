@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/transparent_string.h"
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,5 +60,7 @@ public:
   std::size_t query_size() const;
 
 private:
-  std::unordered_map<Key, Value> values_;
+  std::unordered_map<Key, Value, zest::TransparentStringHash,
+                     zest::TransparentStringEqual>
+      values_;
 };

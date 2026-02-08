@@ -74,7 +74,7 @@ void SortedSet::reset_to_empty() {
 }
 
 bool SortedSet::add(std::string_view item, double score) {
-  auto it = scores_.find(std::string(item));
+  auto it = scores_.find(item);
 
   if (it != scores_.end()) {
     if (it->second != score) {
@@ -93,7 +93,7 @@ bool SortedSet::add(std::string_view item, double score) {
 }
 
 bool SortedSet::remove(std::string_view item) {
-  auto it = scores_.find(std::string(item));
+  auto it = scores_.find(item);
 
   if (it == scores_.end()) {
     return false;
@@ -105,7 +105,7 @@ bool SortedSet::remove(std::string_view item) {
 }
 
 double SortedSet::increment(std::string_view item, double delta) {
-  auto it = scores_.find(std::string(item));
+  auto it = scores_.find(item);
 
   if (it == scores_.end()) {
     add(item, delta);
@@ -121,7 +121,7 @@ double SortedSet::increment(std::string_view item, double delta) {
 }
 
 std::optional<double> SortedSet::score(std::string_view item) const {
-  auto it = scores_.find(std::string(item));
+  auto it = scores_.find(item);
 
   if (it == scores_.end()) {
     return std::nullopt;
@@ -130,7 +130,7 @@ std::optional<double> SortedSet::score(std::string_view item) const {
 }
 
 std::optional<std::size_t> SortedSet::rank(std::string_view item) const {
-  auto it = scores_.find(std::string(item));
+  auto it = scores_.find(item);
   if (it == scores_.end()) {
     return std::nullopt;
   }
