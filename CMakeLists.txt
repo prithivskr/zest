@@ -6,10 +6,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(zest_types
+add_library(zest_lib
   src/types/sorted_set.cpp
+  src/kv/store.cpp
 )
-target_include_directories(zest_types PUBLIC src/types)
+target_include_directories(zest_lib PUBLIC src/types src/kv)
 
 include(CTest)
 
@@ -18,8 +19,9 @@ if(BUILD_TESTING)
 
   add_executable(zest_tests
     tests/test_sorted_set.cpp
+    tests/test_store.cpp
   )
-  target_link_libraries(zest_tests PRIVATE zest_types Catch2::Catch2WithMain)
+  target_link_libraries(zest_tests PRIVATE zest_lib Catch2::Catch2WithMain)
 
   include(Catch)
   catch_discover_tests(zest_tests)
