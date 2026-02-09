@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <charconv>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -85,6 +88,100 @@ std::optional<std::vector<std::string>> tokenize_inline(std::string_view input,
   return tokens;
 }
 
+std::optional<ParsedArgument::Value> parse_value(std::string_view token,
+                                                 const ArgumentSpec &spec,
+                                                 std::string &error) {
+  if (spec.type == ArgumentType::String) {
+    return std::string(token);
+  }
+
+  if (spec.type == ArgumentType::Integer) {
+    int value = 0;
+    auto [ptr, ec] =
+        std::from_chars(token.data(), token.data() + token.size(), value);
+    if (ec != std::errc() || ptr != token.data() + token.size()) {
+      error = "argument '" + spec.name + "' must be an integer";
+      return std::nullopt;
+    }
+    return value;
+  }
+
+  std::string numeric(token);
+  char *end = nullptr;
+  errno = 0;
+  const double parsed = std::strtod(numeric.c_str(), &end);
+  if (errno != 0 || end != numeric.c_str() + numeric.size()) {
+    error = "argument '" + spec.name + "' must be a double";
+    return std::nullopt;
+  }
+  return parsed;
+}
+
+std::optional<ParsedCommand>
+build_parsed_command(const CommandSpec &spec,
+                     const std::vector<std::string> &tokens,
+                     std::string &error) {
+  ParsedCommand command;
+  command.name = spec.name;
+
+  std::size_t token_index = 1;
+  std::size_t arg_spec_index = 0;
+  bool variadic_consumed = false;
+
+  while (arg_spec_index < spec.arguments.size()) {
+    const auto &arg = spec.arguments[arg_spec_index];
+
+    if (arg.variadic) {
+      variadic_consumed = true;
+      if (token_index >= tokens.size()) {
+        if (arg.optional) {
+          break;
+        }
+
+        error = "missing required variadic argument '" + arg.name + "'";
+        return std::nullopt;
+      }
+
+      while (token_index < tokens.size()) {
+        auto parsed = parse_value(tokens[token_index], arg, error);
+        if (!parsed) {
+          return std::nullopt;
+        }
+        command.arguments.push_back({arg.name, std::move(*parsed)});
+        ++token_index;
+      }
+      break;
+    }
+
+    if (token_index >= tokens.size()) {
+      if (!arg.optional) {
+        error = "missing required argument '" + arg.name + "'";
+        return std::nullopt;
+      }
+      ++arg_spec_index;
+      continue;
+    }
+
+    auto parsed = parse_value(tokens[token_index], arg, error);
+    if (!parsed) {
+      return std::nullopt;
+    }
+    command.arguments.push_back({arg.name, std::move(*parsed)});
+
+    ++token_index;
+    ++arg_spec_index;
+  }
+
+  if (token_index < tokens.size()) {
+    error = variadic_consumed
+                ? "unexpected parser state"
+                : "too many arguments for command '" + spec.name + "'";
+    return std::nullopt;
+  }
+
+  return command;
+}
+
 bool CommandRegistry::define(CommandSpec spec) {
   if (spec.name.empty()) {
     return false;
@@ -120,4 +217,30 @@ CommandRegistry::query_spec(std::string_view command_name) const {
   }
 
   return &it->second;
+}
+
+ParseResult CommandParser::parse(std::string_view input) const {
+  std::string error;
+  auto tokens = tokenize_inline(input, error);
+
+  if (!tokens) {
+    return ParseError{error};
+  }
+
+  if (tokens->empty()) {
+    return ParseError{"empty command"};
+  }
+
+  const std::string command_name = to_upper((*tokens)[0]);
+  const CommandSpec *spec = registry_.query_spec(command_name);
+  if (!spec) {
+    return ParseError{"unknown command '" + command_name + "'"};
+  }
+
+  auto command = build_parsed_command(*spec, *tokens, error);
+  if (!command) {
+    return ParseError{error};
+  }
+
+  return *command;
 }
