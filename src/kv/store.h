@@ -1,5 +1,6 @@
 #pragma once
 
+#include "commands/command_models.h"
 #include "common/transparent_string.h"
 
 #include <optional>
@@ -12,6 +13,7 @@
 
 class Store {
 public:
+  using CommandInput = Command;
   using Key = std::string;
   using Value = std::variant<std::string, int, double>;
   template <typename T>

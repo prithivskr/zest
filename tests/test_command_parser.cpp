@@ -27,7 +27,8 @@ TEST_CASE("Parser handles inline string and numeric commands") {
   CommandRegistry registry;
   REQUIRE(registry.define(CommandSpec{
       "SET",
-      {{"key", ArgumentType::String}, {"value", ArgumentType::String}}}));
+      {{"key", ArgumentType::String}, {"value", ArgumentType::String}},
+      true}));
   REQUIRE(registry.define(CommandSpec{
       "INCRBY",
       {{"key", ArgumentType::String}, {"delta", ArgumentType::Integer}},

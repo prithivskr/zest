@@ -1,27 +1,12 @@
 #pragma once
 
+#include "commands/command_models.h"
 #include "common/transparent_string.h"
 
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <variant>
-#include <vector>
-
-enum class ArgumentType { String, Integer, Double };
-
-struct ArgumentSpec {
-  std::string name;
-  ArgumentType type = ArgumentType::String;
-  bool optional = false;
-  bool variadic = false;
-};
-
-struct CommandSpec {
-  std::string name;
-  std::vector<ArgumentSpec> arguments;
-  bool mutating = false;
-};
 
 class CommandRegistry {
 public:
@@ -34,18 +19,8 @@ private:
       commands_;
 };
 
-struct ParsedArgument {
-  using Value = std::variant<std::string, int, double>;
-
-  std::string name;
-  Value value;
-};
-
-struct ParsedCommand {
-  std::string name;
-  std::vector<ParsedArgument> arguments;
-  bool mutating = false;
-};
+using ParsedArgument = CommandArgument;
+using ParsedCommand = Command;
 
 struct ParseError {
   std::string message;
