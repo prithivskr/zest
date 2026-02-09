@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(zest_lib
   src/types/sorted_set.cpp
   src/kv/store.cpp
+  src/commands/command_parser.cpp
 )
 target_include_directories(zest_lib PUBLIC src src/types src/kv)
 
@@ -20,6 +21,7 @@ if(BUILD_TESTING)
   add_executable(zest_tests
     tests/test_sorted_set.cpp
     tests/test_store.cpp
+    tests/test_command_parser.cpp
   )
   target_link_libraries(zest_tests PRIVATE zest_lib Catch2::Catch2WithMain)
 
