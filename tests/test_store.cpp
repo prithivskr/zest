@@ -5,73 +5,72 @@
 #include <string_view>
 #include <variant>
 
-TEST_CASE("Store apply_set and scalar queries") {
+TEST_CASE("Store apply_set and queries with StoreValue") {
   Store store;
 
   REQUIRE(store.query_size() == 0);
-  REQUIRE(store.apply_set("name", "zest"));
-  REQUIRE(store.apply_set("count", 7));
-  REQUIRE(store.apply_set("ratio", 1.25));
-  REQUIRE(store.query_size() == 3);
+  REQUIRE(store.apply_set("name", StoreValue{StringObject::from("zest")}));
+  REQUIRE(store.apply_set("count", StoreValue{StringObject::from(7)}));
+  REQUIRE(store.query_size() == 2);
 
-  REQUIRE(store.query_get_string("name").value() == "zest");
-  REQUIRE(store.query_get_int("count").value() == 7);
-  REQUIRE(store.query_get_double("ratio").value() == 1.25);
+  auto name = store.query_get("name");
+  REQUIRE(name.has_value());
+  REQUIRE(std::get<StringObject>(*name).to_string() == "zest");
+
+  auto count = store.query_get("count");
+  REQUIRE(count.has_value());
+  REQUIRE(std::get<StringObject>(*count).as_int().value() == 7);
 
   REQUIRE(store.query_exists("name"));
   REQUIRE_FALSE(store.query_exists("missing"));
 }
 
-TEST_CASE("Store templated apply_set and query_get") {
-  Store store;
-
-  REQUIRE(store.apply_set<std::string>("s", "hello"));
-  REQUIRE(store.apply_set<int>("i", 42));
-  REQUIRE(store.apply_set<double>("d", 3.5));
-
-  REQUIRE(store.query_get<std::string>("s").value() == "hello");
-  REQUIRE(store.query_get<int>("i").value() == 42);
-  REQUIRE(store.query_get<double>("d").value() == 3.5);
-
-  std::string_view k = "i";
-  REQUIRE(store.query_get<int>(k).value() == 42);
-}
-
 TEST_CASE("Store query_get returns variant value") {
   Store store;
-  REQUIRE(store.apply_set("k", 13));
+  REQUIRE(store.apply_set("k", StoreValue{StringObject::from(13)}));
 
   auto value = store.query_get("k");
   REQUIRE(value.has_value());
-  REQUIRE(std::holds_alternative<int>(*value));
-  REQUIRE(std::get<int>(*value) == 13);
+  REQUIRE(std::holds_alternative<StringObject>(*value));
+  REQUIRE(std::get<StringObject>(*value).as_int().value() == 13);
 
   REQUIRE_FALSE(store.query_get("missing").has_value());
-}
-
-TEST_CASE("Store type mismatches return nullopt for typed queries") {
-  Store store;
-  REQUIRE(store.apply_set("key", "text"));
-
-  REQUIRE_FALSE(store.query_get_int("key").has_value());
-  REQUIRE_FALSE(store.query_get_double("key").has_value());
-  REQUIRE_FALSE(store.query_get<int>("key").has_value());
-  REQUIRE_FALSE(store.query_get<double>("key").has_value());
 }
 
 TEST_CASE("Store apply_set returns false when value does not change") {
   Store store;
 
-  REQUIRE(store.apply_set("k", 5));
-  REQUIRE_FALSE(store.apply_set("k", 5));
-  REQUIRE(store.apply_set("k", 6));
-  REQUIRE(store.query_get_int("k").value() == 6);
+  REQUIRE(store.apply_set("k", StoreValue{StringObject::from(5)}));
+  REQUIRE_FALSE(store.apply_set("k", StoreValue{StringObject::from(5)}));
+  REQUIRE(store.apply_set("k", StoreValue{StringObject::from(6)}));
+  REQUIRE(store.query_get("k").value().index() == 0);
+  REQUIRE(std::get<StringObject>(*store.query_get("k")).as_int().value() == 6);
+}
+
+TEST_CASE("Store apply_incrby mutates integer values") {
+  Store store;
+
+  auto created = store.apply_incrby("score", 10);
+  REQUIRE(created.has_value());
+  REQUIRE(created.value() == 10);
+  REQUIRE(std::get<StringObject>(*store.query_get("score")).as_int().value() ==
+          10);
+
+  auto updated = store.apply_incrby("score", -3);
+  REQUIRE(updated.has_value());
+  REQUIRE(updated.value() == 7);
+  REQUIRE(std::get<StringObject>(*store.query_get("score")).as_int().value() ==
+          7);
+
+  REQUIRE(store.apply_set("name", StoreValue{StringObject::from("text")}));
+  auto invalid = store.apply_incrby("name", 1);
+  REQUIRE_FALSE(invalid.has_value());
 }
 
 TEST_CASE("Store delete and clear mutate keyspace") {
   Store store;
-  REQUIRE(store.apply_set("a", 1));
-  REQUIRE(store.apply_set("b", "two"));
+  REQUIRE(store.apply_set("a", StoreValue{StringObject::from(1)}));
+  REQUIRE(store.apply_set("b", StoreValue{StringObject::from("two")}));
 
   REQUIRE(store.query_size() == 2);
 

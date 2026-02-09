@@ -2,9 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cerrno>
-#include <charconv>
-#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -91,30 +88,12 @@ std::optional<std::vector<std::string>> tokenize_inline(std::string_view input,
 std::optional<ParsedArgument::Value> parse_value(std::string_view token,
                                                  const ArgumentSpec &spec,
                                                  std::string &error) {
-  if (spec.type == ArgumentType::String) {
-    return std::string(token);
-  }
-
-  if (spec.type == ArgumentType::Integer) {
-    int value = 0;
-    auto [ptr, ec] =
-        std::from_chars(token.data(), token.data() + token.size(), value);
-    if (ec != std::errc() || ptr != token.data() + token.size()) {
-      error = "argument '" + spec.name + "' must be an integer";
-      return std::nullopt;
-    }
-    return value;
-  }
-
-  std::string numeric(token);
-  char *end = nullptr;
-  errno = 0;
-  const double parsed = std::strtod(numeric.c_str(), &end);
-  if (errno != 0 || end != numeric.c_str() + numeric.size()) {
-    error = "argument '" + spec.name + "' must be a double";
+  if (spec.type != ArgumentType::StringObject) {
+    error = "unsupported argument type";
     return std::nullopt;
   }
-  return parsed;
+
+  return StoreValue{StringObject::from(token)};
 }
 
 std::optional<ParsedCommand>

@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(zest_lib
   src/types/sorted_set.cpp
   src/kv/store.cpp
+  src/kv/store_value.cpp
   src/commands/command_parser.cpp
   src/commands/command_catalog.cpp
 )

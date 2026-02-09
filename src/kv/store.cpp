@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include <cstdint>
 #include <utility>
 
 bool Store::apply_set(std::string_view key, Value value) {
@@ -16,22 +17,6 @@ bool Store::apply_set(std::string_view key, Value value) {
 
   it->second = std::move(value);
   return true;
-}
-
-bool Store::apply_set(std::string_view key, std::string value) {
-  return apply_set(key, Value(std::move(value)));
-}
-
-bool Store::apply_set(std::string_view key, const char *value) {
-  return apply_set(key, Value(std::string(value)));
-}
-
-bool Store::apply_set(std::string_view key, int value) {
-  return apply_set(key, Value(value));
-}
-
-bool Store::apply_set(std::string_view key, double value) {
-  return apply_set(key, Value(value));
 }
 
 bool Store::apply_delete(std::string_view key) {
@@ -55,16 +40,29 @@ std::optional<Store::Value> Store::query_get(std::string_view key) const {
   return it->second;
 }
 
-std::optional<std::string> Store::query_get_string(std::string_view key) const {
-  return query_get<std::string>(key);
-}
+std::optional<int64_t> Store::apply_incrby(std::string_view key,
+                                           int64_t delta) {
+  auto it = values_.find(key);
+  if (it == values_.end()) {
+    const int64_t new_value = delta;
+    values_.emplace(std::string(key),
+                    StoreValue{StringObject::from(new_value)});
+    return new_value;
+  }
 
-std::optional<int> Store::query_get_int(std::string_view key) const {
-  return query_get<int>(key);
-}
+  auto *existing = std::get_if<StringObject>(&it->second);
+  if (!existing) {
+    return std::nullopt;
+  }
 
-std::optional<double> Store::query_get_double(std::string_view key) const {
-  return query_get<double>(key);
+  auto current = existing->as_int();
+  if (!current) {
+    return std::nullopt;
+  }
+
+  const int64_t updated = *current + delta;
+  it->second = StoreValue{StringObject::from(updated)};
+  return updated;
 }
 
 bool Store::query_exists(std::string_view key) const {

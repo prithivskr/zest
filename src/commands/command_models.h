@@ -1,14 +1,16 @@
 #pragma once
 
+#include "kv/store_value.h"
+
 #include <string>
 #include <variant>
 #include <vector>
 
-enum class ArgumentType { String, Integer, Double };
+enum class ArgumentType { StringObject };
 
 struct ArgumentSpec {
   std::string name;
-  ArgumentType type = ArgumentType::String;
+  ArgumentType type = ArgumentType::StringObject;
   bool optional = false;
   bool variadic = false;
 };
@@ -20,7 +22,7 @@ struct CommandSpec {
 };
 
 struct CommandArgument {
-  using Value = std::variant<std::string, int, double>;
+  using Value = StoreValue;
 
   std::string name;
   Value value;
