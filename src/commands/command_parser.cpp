@@ -123,6 +123,7 @@ build_parsed_command(const CommandSpec &spec,
                      std::string &error) {
   ParsedCommand command;
   command.name = spec.name;
+  command.mutating = spec.mutating;
 
   std::size_t token_index = 1;
   std::size_t arg_spec_index = 0;

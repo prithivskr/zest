@@ -20,6 +20,7 @@ struct ArgumentSpec {
 struct CommandSpec {
   std::string name;
   std::vector<ArgumentSpec> arguments;
+  bool mutating = false;
 };
 
 class CommandRegistry {
@@ -43,6 +44,7 @@ struct ParsedArgument {
 struct ParsedCommand {
   std::string name;
   std::vector<ParsedArgument> arguments;
+  bool mutating = false;
 };
 
 struct ParseError {

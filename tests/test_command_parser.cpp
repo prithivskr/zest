@@ -18,7 +18,8 @@ TEST_CASE("Command registry validates command definitions") {
 
   REQUIRE(registry.define(CommandSpec{
       "SET",
-      {{"key", ArgumentType::String}, {"value", ArgumentType::String}}}));
+      {{"key", ArgumentType::String}, {"value", ArgumentType::String}},
+      true}));
   REQUIRE_FALSE(registry.define(CommandSpec{"set", {}}));
 }
 
@@ -29,10 +30,12 @@ TEST_CASE("Parser handles inline string and numeric commands") {
       {{"key", ArgumentType::String}, {"value", ArgumentType::String}}}));
   REQUIRE(registry.define(CommandSpec{
       "INCRBY",
-      {{"key", ArgumentType::String}, {"delta", ArgumentType::Integer}}}));
+      {{"key", ArgumentType::String}, {"delta", ArgumentType::Integer}},
+      true}));
   REQUIRE(registry.define(CommandSpec{
       "INCRBYFLOAT",
-      {{"key", ArgumentType::String}, {"delta", ArgumentType::Double}}}));
+      {{"key", ArgumentType::String}, {"delta", ArgumentType::Double}},
+      true}));
 
   CommandParser parser(registry);
 
@@ -40,17 +43,20 @@ TEST_CASE("Parser handles inline string and numeric commands") {
   REQUIRE(std::holds_alternative<ParsedCommand>(set_result));
   const auto &set_cmd = std::get<ParsedCommand>(set_result);
   REQUIRE(set_cmd.name == "SET");
+  REQUIRE(set_cmd.mutating);
   REQUIRE(set_cmd.arguments.size() == 2);
   REQUIRE(std::get<std::string>(set_cmd.arguments[0].value) == "mykey");
   REQUIRE(std::get<std::string>(set_cmd.arguments[1].value) == "hello world");
 
   auto incr_result = parser.parse("INCRBY score 12");
   REQUIRE(std::holds_alternative<ParsedCommand>(incr_result));
+  REQUIRE(std::get<ParsedCommand>(incr_result).mutating);
   REQUIRE(std::get<int>(
               std::get<ParsedCommand>(incr_result).arguments[1].value) == 12);
 
   auto float_result = parser.parse("INCRBYFLOAT ratio -1.5");
   REQUIRE(std::holds_alternative<ParsedCommand>(float_result));
+  REQUIRE(std::get<ParsedCommand>(float_result).mutating);
   REQUIRE(std::get<double>(
               std::get<ParsedCommand>(float_result).arguments[1].value) ==
           -1.5);
@@ -62,12 +68,14 @@ TEST_CASE("Parser handles optional and variadic arguments") {
       "SADD",
       {{"key", ArgumentType::String},
        {"member", ArgumentType::String, false, true}},
+      true,
   }));
   REQUIRE(registry.define(CommandSpec{
       "GETRANGE",
       {{"key", ArgumentType::String},
        {"start", ArgumentType::Integer},
        {"stop", ArgumentType::Integer, true, false}},
+      false,
   }));
 
   CommandParser parser(registry);
@@ -75,6 +83,7 @@ TEST_CASE("Parser handles optional and variadic arguments") {
   auto sadd = parser.parse("SADD myset a b c");
   REQUIRE(std::holds_alternative<ParsedCommand>(sadd));
   const auto &sadd_cmd = std::get<ParsedCommand>(sadd);
+  REQUIRE(sadd_cmd.mutating);
   REQUIRE(sadd_cmd.arguments.size() == 4);
   REQUIRE(std::get<std::string>(sadd_cmd.arguments[0].value) == "myset");
   REQUIRE(std::get<std::string>(sadd_cmd.arguments[1].value) == "a");
@@ -83,6 +92,7 @@ TEST_CASE("Parser handles optional and variadic arguments") {
 
   auto getrange = parser.parse("GETRANGE key 0");
   REQUIRE(std::holds_alternative<ParsedCommand>(getrange));
+  REQUIRE_FALSE(std::get<ParsedCommand>(getrange).mutating);
   REQUIRE(std::get<ParsedCommand>(getrange).arguments.size() == 2);
 }
 
