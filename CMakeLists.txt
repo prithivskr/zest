@@ -30,6 +30,7 @@ if(BUILD_TESTING)
     tests/test_sorted_set.cpp
     tests/test_store.cpp
     tests/test_command_parser.cpp
+    tests/test_write_ahead_log.cpp
   )
   target_link_libraries(zest_tests PRIVATE zest_lib Catch2::Catch2WithMain)
 
