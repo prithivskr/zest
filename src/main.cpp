@@ -64,6 +64,24 @@ int main() {
 
     const auto &cmd = std::get<ParsedCommand>(result);
 
+    if (cmd.type == CommandType::Replay) {
+      const auto *path_obj = std::get_if<StringObject>(&cmd.arguments[0].value);
+      if (!path_obj) {
+        std::cout << "(error) invalid replay path\n";
+        continue;
+      }
+
+      std::string replay_error;
+      if (!replay_wal_file(path_obj->to_string(), parser, store,
+                           replay_error)) {
+        std::cout << "(error) " << replay_error << "\n";
+        continue;
+      }
+
+      std::cout << "OK\n";
+      continue;
+    }
+
     if (cmd.mutating) {
       if (!wal->append(line, wal_error)) {
         std::cout << "(error) " << wal_error << "\n";

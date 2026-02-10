@@ -6,6 +6,9 @@
 #include <string>
 #include <string_view>
 
+class CommandParser;
+class Store;
+
 class WriteAheadLog {
 public:
   static std::optional<WriteAheadLog> create(std::filesystem::path directory,
@@ -21,3 +24,7 @@ private:
   std::filesystem::path file_path_;
   std::ofstream stream_;
 };
+
+bool replay_wal_file(const std::filesystem::path &file_path,
+                     const CommandParser &parser, Store &store,
+                     std::string &error);
