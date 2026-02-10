@@ -13,6 +13,10 @@ bool operator==(const StringObject &lhs, const StringObject &rhs) {
          lhs.exact_input == rhs.exact_input;
 }
 
+bool operator==(const ListObject &lhs, const ListObject &rhs) {
+  return lhs.values == rhs.values;
+}
+
 StringObject StringObject::from(std::string_view s) {
   int64_t n;
   auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), n);

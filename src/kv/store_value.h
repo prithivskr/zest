@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,4 +27,10 @@ struct StringObject {
 
 bool operator==(const StringObject &lhs, const StringObject &rhs);
 
-using StoreValue = std::variant<StringObject>;
+struct ListObject {
+  std::deque<StringObject> values;
+};
+
+bool operator==(const ListObject &lhs, const ListObject &rhs);
+
+using StoreValue = std::variant<StringObject, ListObject>;
