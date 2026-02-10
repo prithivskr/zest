@@ -1,6 +1,7 @@
 #include "commands/command_catalog.h"
 #include "commands/command_parser.h"
 #include "kv/store.h"
+#include "wal/write_ahead_log.h"
 
 #include <iomanip>
 #include <iostream>
@@ -30,6 +31,13 @@ int main() {
     return 1;
   }
 
+  std::string wal_error;
+  auto wal = WriteAheadLog::create("wal", wal_error);
+  if (!wal) {
+    std::cerr << "Failed to initialize write-ahead log: " << wal_error << "\n";
+    return 1;
+  }
+
   CommandParser parser(registry);
   Store store;
 
@@ -55,12 +63,21 @@ int main() {
     }
 
     const auto &cmd = std::get<ParsedCommand>(result);
+
+    if (cmd.mutating) {
+      if (!wal->append(line, wal_error)) {
+        std::cout << "(error) " << wal_error << "\n";
+        continue;
+      }
+    }
+
     auto exec_result = store.execute(cmd);
 
     switch (cmd.type) {
     case CommandType::Set:
     case CommandType::Del:
     case CommandType::Clear:
+    case CommandType::Replay:
       std::cout << "OK\n";
       break;
     case CommandType::Get:
