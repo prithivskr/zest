@@ -7,7 +7,7 @@
 #include <variant>
 #include <vector>
 
-enum class CommandType { Unknown, Set, Get, Del, Clear, Incr, IncrBy };
+enum class CommandType { Unknown, Set, Get, Del, Clear, Incr, IncrBy, Replay };
 
 enum class ArgumentType { StringObject, Identifier };
 

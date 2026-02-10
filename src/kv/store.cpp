@@ -144,6 +144,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return StoreValue{StringObject::from(*result)};
   }
+  case CommandType::Replay:
+    return std::nullopt;
   case CommandType::Unknown:
     return std::nullopt;
   }

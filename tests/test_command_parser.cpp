@@ -39,6 +39,11 @@ TEST_CASE("Parser handles inline commands with StoreValue") {
       {{"key", ArgumentType::Identifier},
        {"delta", ArgumentType::StringObject}},
       true}));
+  REQUIRE(registry.define(CommandSpec{
+      "REPLAY",
+      CommandType::Replay,
+      {{"path", ArgumentType::StringObject}},
+      false}));
 
   CommandParser parser(registry);
 
@@ -59,6 +64,14 @@ TEST_CASE("Parser handles inline commands with StoreValue") {
   const auto delta_obj = std::get<StringObject>(
       std::get<ParsedCommand>(incr_result).arguments[1].value);
   REQUIRE(delta_obj.as_int().value() == 12);
+
+  auto replay_result = parser.parse("REPLAY \"wal/commands.wal\"");
+  REQUIRE(std::holds_alternative<ParsedCommand>(replay_result));
+  const auto &replay_cmd = std::get<ParsedCommand>(replay_result);
+  REQUIRE(replay_cmd.type == CommandType::Replay);
+  REQUIRE_FALSE(replay_cmd.mutating);
+  REQUIRE(std::get<StringObject>(replay_cmd.arguments[0].value).to_string() ==
+          "wal/commands.wal");
 }
 
 TEST_CASE("Parser handles optional and variadic arguments") {
