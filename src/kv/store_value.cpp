@@ -9,7 +9,8 @@
 #include <utility>
 
 bool operator==(const StringObject &lhs, const StringObject &rhs) {
-  return lhs.encoding == rhs.encoding && lhs.data == rhs.data;
+  return lhs.encoding == rhs.encoding && lhs.data == rhs.data &&
+         lhs.exact_input == rhs.exact_input;
 }
 
 StringObject StringObject::from(std::string_view s) {
@@ -17,16 +18,22 @@ StringObject StringObject::from(std::string_view s) {
   auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
 
   if (ec == std::errc{} && ptr == s.data() + s.size()) {
-    return {Encoding::Int, n};
+    return {Encoding::Int, n, std::string(s)};
   }
 
   std::string owned(s);
-  return {Encoding::Str, std::move(owned)};
+  return {Encoding::Str, std::move(owned), std::string(s)};
 }
 
-StringObject StringObject::from(int64_t n) { return {Encoding::Int, n}; }
+StringObject StringObject::from(int64_t n) {
+  return {Encoding::Int, n, std::nullopt};
+}
 
 std::string StringObject::to_string() const {
+  if (exact_input) {
+    return *exact_input;
+  }
+
   if (const auto *n = std::get_if<int64_t>(&data)) {
     return std::to_string(*n);
   }

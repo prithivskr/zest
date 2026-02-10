@@ -25,6 +25,13 @@ TEST_CASE("Store apply_set and queries with StoreValue") {
   REQUIRE_FALSE(store.query_exists("missing"));
 }
 
+TEST_CASE("StringObject preserves exact quoted input") {
+  const auto with_leading_zeroes = StringObject::from("001");
+  REQUIRE(with_leading_zeroes.encoding == StringObject::Encoding::Int);
+  REQUIRE(with_leading_zeroes.as_int().value() == 1);
+  REQUIRE(with_leading_zeroes.to_string() == "001");
+}
+
 TEST_CASE("Store query_get returns variant value") {
   Store store;
   REQUIRE(store.apply_set("k", StoreValue{StringObject::from(13)}));
@@ -45,6 +52,14 @@ TEST_CASE("Store apply_set returns false when value does not change") {
   REQUIRE(store.apply_set("k", StoreValue{StringObject::from(6)}));
   REQUIRE(store.query_get("k").value().index() == 0);
   REQUIRE(std::get<StringObject>(*store.query_get("k")).as_int().value() == 6);
+}
+
+TEST_CASE("Store apply_set detects exact input changes for numeric strings") {
+  Store store;
+
+  REQUIRE(store.apply_set("k", StoreValue{StringObject::from("001")}));
+  REQUIRE(store.apply_set("k", StoreValue{StringObject::from("1")}));
+  REQUIRE(std::get<StringObject>(*store.query_get("k")).to_string() == "1");
 }
 
 TEST_CASE("Store apply_incrby mutates integer values") {

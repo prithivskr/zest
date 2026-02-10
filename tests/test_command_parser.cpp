@@ -19,7 +19,7 @@ TEST_CASE("Command registry validates command definitions") {
   REQUIRE(registry.define(CommandSpec{
       "SET",
       CommandType::Set,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"value", ArgumentType::StringObject}},
       true}));
   REQUIRE_FALSE(registry.define(CommandSpec{"set", CommandType::Set, {}}));
@@ -30,13 +30,13 @@ TEST_CASE("Parser handles inline commands with StoreValue") {
   REQUIRE(registry.define(CommandSpec{
       "SET",
       CommandType::Set,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"value", ArgumentType::StringObject}},
       true}));
   REQUIRE(registry.define(CommandSpec{
       "INCRBY",
       CommandType::IncrBy,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"delta", ArgumentType::StringObject}},
       true}));
 
@@ -48,12 +48,12 @@ TEST_CASE("Parser handles inline commands with StoreValue") {
   REQUIRE(set_cmd.name == "SET");
   REQUIRE(set_cmd.mutating);
   REQUIRE(set_cmd.arguments.size() == 2);
-  REQUIRE(std::get<StringObject>(set_cmd.arguments[0].value).to_string() ==
+  REQUIRE(std::get<IdentifierObject>(set_cmd.arguments[0].value).to_string() ==
           "mykey");
   REQUIRE(std::get<StringObject>(set_cmd.arguments[1].value).to_string() ==
           "hello world");
 
-  auto incr_result = parser.parse("INCRBY score 12");
+  auto incr_result = parser.parse("INCRBY score \"12\"");
   REQUIRE(std::holds_alternative<ParsedCommand>(incr_result));
   REQUIRE(std::get<ParsedCommand>(incr_result).mutating);
   const auto delta_obj = std::get<StringObject>(
@@ -66,14 +66,14 @@ TEST_CASE("Parser handles optional and variadic arguments") {
   REQUIRE(registry.define(CommandSpec{
       "SADD",
       CommandType::Unknown,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"member", ArgumentType::StringObject, false, true}},
       true,
   }));
   REQUIRE(registry.define(CommandSpec{
       "GETRANGE",
       CommandType::Unknown,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"start", ArgumentType::StringObject},
        {"stop", ArgumentType::StringObject, true, false}},
       false,
@@ -81,12 +81,12 @@ TEST_CASE("Parser handles optional and variadic arguments") {
 
   CommandParser parser(registry);
 
-  auto sadd = parser.parse("SADD myset a b c");
+  auto sadd = parser.parse("SADD myset \"a\" \"b\" \"c\"");
   REQUIRE(std::holds_alternative<ParsedCommand>(sadd));
   const auto &sadd_cmd = std::get<ParsedCommand>(sadd);
   REQUIRE(sadd_cmd.mutating);
   REQUIRE(sadd_cmd.arguments.size() == 4);
-  REQUIRE(std::get<StringObject>(sadd_cmd.arguments[0].value).to_string() ==
+  REQUIRE(std::get<IdentifierObject>(sadd_cmd.arguments[0].value).to_string() ==
           "myset");
   REQUIRE(std::get<StringObject>(sadd_cmd.arguments[1].value).to_string() ==
           "a");
@@ -95,7 +95,7 @@ TEST_CASE("Parser handles optional and variadic arguments") {
   REQUIRE(std::get<StringObject>(sadd_cmd.arguments[3].value).to_string() ==
           "c");
 
-  auto getrange = parser.parse("GETRANGE key 0");
+  auto getrange = parser.parse("GETRANGE key \"0\"");
   REQUIRE(std::holds_alternative<ParsedCommand>(getrange));
   REQUIRE_FALSE(std::get<ParsedCommand>(getrange).mutating);
   REQUIRE(std::get<ParsedCommand>(getrange).arguments.size() == 2);
@@ -106,12 +106,12 @@ TEST_CASE("Parser returns meaningful errors") {
   REQUIRE(registry.define(CommandSpec{
       "INCRBY",
       CommandType::IncrBy,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"delta", ArgumentType::StringObject}}}));
   REQUIRE(registry.define(CommandSpec{
       "SET",
       CommandType::Set,
-      {{"key", ArgumentType::StringObject},
+      {{"key", ArgumentType::Identifier},
        {"value", ArgumentType::StringObject}}}));
 
   CommandParser parser(registry);
@@ -119,7 +119,7 @@ TEST_CASE("Parser returns meaningful errors") {
   auto unknown = parser.parse("DOESNOTEXIST x");
   REQUIRE(std::holds_alternative<ParseError>(unknown));
 
-  auto missing_arg = parser.parse("INCRBY only_key");
+  auto missing_arg = parser.parse("INCRBY onlykey");
   REQUIRE(std::holds_alternative<ParseError>(missing_arg));
   REQUIRE(std::get<ParseError>(missing_arg)
               .message.find("missing required argument") != std::string::npos);
@@ -128,4 +128,20 @@ TEST_CASE("Parser returns meaningful errors") {
   REQUIRE(std::holds_alternative<ParseError>(bad_quote));
   REQUIRE(std::get<ParseError>(bad_quote).message.find("unterminated") !=
           std::string::npos);
+
+  auto unquoted_string = parser.parse("SET key value");
+  REQUIRE(std::holds_alternative<ParseError>(unquoted_string));
+  REQUIRE(std::get<ParseError>(unquoted_string)
+              .message.find("quoted string object") != std::string::npos);
+
+  auto bad_identifier = parser.parse("SET 1key \"ok\"");
+  REQUIRE(std::holds_alternative<ParseError>(bad_identifier));
+  REQUIRE(std::get<ParseError>(bad_identifier)
+              .message.find("identifier must not start with a number") !=
+          std::string::npos);
+
+  auto special_char_identifier = parser.parse("SET key! \"ok\"");
+  REQUIRE(std::holds_alternative<ParseError>(special_char_identifier));
+  REQUIRE(std::get<ParseError>(special_char_identifier)
+              .message.find("only letters and numbers") != std::string::npos);
 }

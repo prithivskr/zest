@@ -16,89 +16,154 @@ std::string to_upper(std::string_view input) {
   return out;
 }
 
-std::optional<std::vector<std::string>> tokenize_inline(std::string_view input,
-                                                        std::string &error) {
-  std::vector<std::string> tokens;
-  std::string current;
-  bool in_quotes = false;
-  char quote_char = '\0';
+struct ParsedToken {
+  std::string value;
+  bool quoted = false;
+};
 
-  auto flush = [&]() {
-    if (!current.empty()) {
-      tokens.push_back(current);
-      current.clear();
+std::optional<std::vector<ParsedToken>>
+tokenize_inline(std::string_view input, std::string &error) {
+  std::vector<ParsedToken> tokens;
+  std::size_t i = 0;
+
+  while (i < input.size()) {
+    while (i < input.size() &&
+           std::isspace(static_cast<unsigned char>(input[i]))) {
+      ++i;
     }
-  };
 
-  for (std::size_t i = 0; i < input.size(); ++i) {
+    if (i >= input.size()) {
+      break;
+    }
+
     const char c = input[i];
-
-    if (in_quotes) {
-      if (c == '\\') {
-        if (i + 1 >= input.size()) {
-          error = "dangling escape in quoted string";
-          return std::nullopt;
-        }
-        current.push_back(input[++i]);
-        continue;
-      }
-
-      if (c == quote_char) {
-        in_quotes = false;
-        quote_char = '\0';
-        continue;
-      }
-
-      current.push_back(c);
-      continue;
-    }
-
-    if (std::isspace(static_cast<unsigned char>(c))) {
-      flush();
-      continue;
-    }
-
     if (c == '"' || c == '\'') {
-      in_quotes = true;
-      quote_char = c;
-      continue;
-    }
+      const char quote_char = c;
+      ++i;
 
-    if (c == '\\') {
-      if (i + 1 >= input.size()) {
-        error = "dangling escape";
+      std::string current;
+      bool closed = false;
+      while (i < input.size()) {
+        if (input[i] == '\\') {
+          if (i + 1 >= input.size()) {
+            error = "dangling escape in quoted string";
+            return std::nullopt;
+          }
+          current.push_back(input[i + 1]);
+          i += 2;
+          continue;
+        }
+
+        if (input[i] == quote_char) {
+          ++i;
+          closed = true;
+          break;
+        }
+
+        current.push_back(input[i]);
+        ++i;
+      }
+
+      if (!closed) {
+        error = "unterminated quoted string";
         return std::nullopt;
       }
-      current.push_back(input[++i]);
+
+      if (i < input.size() &&
+          !std::isspace(static_cast<unsigned char>(input[i]))) {
+        error = "expected whitespace after quoted string";
+        return std::nullopt;
+      }
+
+      tokens.push_back({std::move(current), true});
       continue;
     }
 
-    current.push_back(c);
+    std::string current;
+    while (i < input.size() &&
+           !std::isspace(static_cast<unsigned char>(input[i]))) {
+      if (input[i] == '"' || input[i] == '\'') {
+        error = "unexpected quote in unquoted token";
+        return std::nullopt;
+      }
+
+      if (input[i] == '\\') {
+        if (i + 1 >= input.size()) {
+          error = "dangling escape";
+          return std::nullopt;
+        }
+        current.push_back(input[i + 1]);
+        i += 2;
+        continue;
+      }
+
+      current.push_back(input[i]);
+      ++i;
+    }
+
+    tokens.push_back({std::move(current), false});
   }
 
-  if (in_quotes) {
-    error = "unterminated quoted string";
-    return std::nullopt;
-  }
-
-  flush();
   return tokens;
 }
 
-std::optional<ParsedArgument::Value> parse_value(std::string_view token,
-                                                 const ArgumentSpec &spec,
-                                                 std::string &error) {
-  if (spec.type != ArgumentType::StringObject) {
-    error = "unsupported argument type";
-    return std::nullopt;
+std::optional<std::string> validate_identifier(std::string_view token) {
+  if (token.empty()) {
+    return "identifier cannot be empty";
   }
 
-  return StoreValue{StringObject::from(token)};
+  if (std::isdigit(static_cast<unsigned char>(token.front()))) {
+    return "identifier must not start with a number";
+  }
+
+  if (!std::isalpha(static_cast<unsigned char>(token.front()))) {
+    return "identifier must start with a letter";
+  }
+
+  for (char c : token) {
+    if (!std::isalnum(static_cast<unsigned char>(c))) {
+      return "identifier must contain only letters and numbers";
+    }
+  }
+
+  return std::nullopt;
+}
+
+std::optional<ParsedArgument::Value> parse_value(const ParsedToken &token,
+                                                 const ArgumentSpec &spec,
+                                                 std::string &error) {
+  if (spec.type == ArgumentType::StringObject) {
+    if (!token.quoted) {
+      error = "argument '" + spec.name + "' must be a quoted string object";
+      return std::nullopt;
+    }
+
+    return ParsedArgument::Value{StringObject::from(token.value)};
+  }
+
+  if (spec.type == ArgumentType::Identifier) {
+    if (token.quoted) {
+      error = "argument '" + spec.name + "' must be an unquoted identifier";
+      return std::nullopt;
+    }
+
+    auto identifier_error = validate_identifier(token.value);
+    if (identifier_error) {
+      error =
+          "invalid identifier '" + token.value + "': " + *identifier_error;
+      return std::nullopt;
+    }
+
+    return ParsedArgument::Value{IdentifierObject::from(token.value)};
+  }
+
+  error = "unsupported argument type";
+  return std::nullopt;
 }
 
 std::optional<ParsedCommand>
 build_parsed_command(const CommandSpec &spec,
-                     const std::vector<std::string> &tokens,
+                     const std::vector<ParsedToken> &tokens,
                      std::string &error) {
   ParsedCommand command;
   command.name = spec.name;
@@ -212,7 +277,7 @@ ParseResult CommandParser::parse(std::string_view input) const {
     return ParseError{"empty command"};
   }
 
-  const std::string command_name = to_upper((*tokens)[0]);
+  const std::string command_name = to_upper((*tokens)[0].value);
   const CommandSpec *spec = registry_.query_spec(command_name);
   if (!spec) {
     return ParseError{"unknown command '" + command_name + "'"};

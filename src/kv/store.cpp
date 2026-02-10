@@ -75,17 +75,23 @@ bool Store::query_exists(std::string_view key) const {
 std::size_t Store::query_size() const { return values_.size(); }
 
 std::optional<Store::Value> Store::execute(const Command &command) {
-  auto get_arg = [&](std::size_t idx) -> const StringObject * {
+  auto get_string_arg = [&](std::size_t idx) -> const StringObject * {
     if (idx >= command.arguments.size()) {
       return nullptr;
     }
     return std::get_if<StringObject>(&command.arguments[idx].value);
   };
+  auto get_identifier_arg = [&](std::size_t idx) -> const IdentifierObject * {
+    if (idx >= command.arguments.size()) {
+      return nullptr;
+    }
+    return std::get_if<IdentifierObject>(&command.arguments[idx].value);
+  };
 
   switch (command.type) {
   case CommandType::Set: {
-    const auto *key = get_arg(0);
-    const auto *value = get_arg(1);
+    const auto *key = get_identifier_arg(0);
+    const auto *value = get_string_arg(1);
     if (!key || !value) {
       return std::nullopt;
     }
@@ -93,14 +99,14 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     return StoreValue{*value};
   }
   case CommandType::Get: {
-    const auto *key = get_arg(0);
+    const auto *key = get_identifier_arg(0);
     if (!key) {
       return std::nullopt;
     }
     return query_get(key->to_string());
   }
   case CommandType::Del: {
-    const auto *key = get_arg(0);
+    const auto *key = get_identifier_arg(0);
     if (!key) {
       return std::nullopt;
     }
@@ -112,7 +118,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     return std::nullopt;
   }
   case CommandType::Incr: {
-    const auto *key = get_arg(0);
+    const auto *key = get_identifier_arg(0);
     if (!key) {
       return std::nullopt;
     }
@@ -123,8 +129,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     return StoreValue{StringObject::from(*result)};
   }
   case CommandType::IncrBy: {
-    const auto *key = get_arg(0);
-    const auto *delta_obj = get_arg(1);
+    const auto *key = get_identifier_arg(0);
+    const auto *delta_obj = get_string_arg(1);
     if (!key || !delta_obj) {
       return std::nullopt;
     }

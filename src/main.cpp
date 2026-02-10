@@ -2,13 +2,23 @@
 #include "commands/command_parser.h"
 #include "kv/store.h"
 
+#include <iomanip>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <string_view>
 
-std::optional<std::string> render_value(const StoreValue &value) {
+std::string quote_string(std::string_view s) {
+  std::ostringstream out;
+  out << std::quoted(std::string(s));
+  return out.str();
+}
+
+std::optional<std::string> render_value(const StoreValue &value, bool quote) {
   if (const auto *str_obj = std::get_if<StringObject>(&value)) {
-    return str_obj->to_string();
+    const auto text = str_obj->to_string();
+    return quote ? quote_string(text) : text;
   }
   return std::nullopt;
 }
@@ -60,7 +70,8 @@ int main() {
         std::cout << "(nil)\n";
         break;
       }
-      auto rendered = render_value(*exec_result);
+      const bool quote = cmd.type == CommandType::Get;
+      auto rendered = render_value(*exec_result, quote);
       if (rendered) {
         std::cout << *rendered << "\n";
       } else {

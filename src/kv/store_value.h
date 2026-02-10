@@ -14,6 +14,7 @@ struct StringObject {
 
   Encoding encoding;
   std::variant<int64_t, std::string> data;
+  std::optional<std::string> exact_input;
 
   static StringObject from(std::string_view s);
   static StringObject from(int64_t n);

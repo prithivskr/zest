@@ -3,12 +3,13 @@
 #include "kv/store_value.h"
 
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
 enum class CommandType { Unknown, Set, Get, Del, Clear, Incr, IncrBy };
 
-enum class ArgumentType { StringObject };
+enum class ArgumentType { StringObject, Identifier };
 
 struct ArgumentSpec {
   std::string name;
@@ -24,8 +25,16 @@ struct CommandSpec {
   bool mutating = false;
 };
 
+struct IdentifierObject {
+  std::string value;
+
+  static IdentifierObject from(std::string_view s) { return {std::string(s)}; }
+
+  std::string to_string() const { return value; }
+};
+
 struct CommandArgument {
-  using Value = StoreValue;
+  using Value = std::variant<StringObject, IdentifierObject>;
 
   std::string name;
   Value value;
