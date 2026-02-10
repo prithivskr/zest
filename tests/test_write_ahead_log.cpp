@@ -2,6 +2,7 @@
 
 #include "commands/command_catalog.h"
 #include "commands/command_parser.h"
+#include "kv/store.h"
 #include "wal/write_ahead_log.h"
 
 #include <chrono>
@@ -26,6 +27,14 @@ std::vector<std::string> read_lines(const std::filesystem::path &path) {
     lines.push_back(line);
   }
   return lines;
+}
+
+void write_lines(const std::filesystem::path &path,
+                 const std::vector<std::string> &lines) {
+  std::ofstream out(path, std::ios::out | std::ios::trunc);
+  for (const auto &line : lines) {
+    out << line << '\n';
+  }
 }
 } // namespace
 
@@ -72,5 +81,48 @@ TEST_CASE("WAL can record only mutating commands") {
                                              "CLEAR"});
 
   std::error_code ec;
+  std::filesystem::remove_all(wal_dir, ec);
+}
+
+TEST_CASE("REPLAY loads mutating commands from a wal file") {
+  const auto wal_dir = unique_temp_path();
+  std::error_code ec;
+  std::filesystem::create_directories(wal_dir, ec);
+  REQUIRE_FALSE(ec);
+
+  const auto wal_file = wal_dir / "replay.wal";
+  write_lines(wal_file, {"SET z \"001\"", "INCR z", "SET a \"hello\""});
+
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+  std::string error;
+
+  REQUIRE(replay_wal_file(wal_file, parser, store, error));
+  REQUIRE(std::get<StringObject>(*store.query_get("z")).to_string() == "2");
+  REQUIRE(std::get<StringObject>(*store.query_get("a")).to_string() == "hello");
+
+  std::filesystem::remove_all(wal_dir, ec);
+}
+
+TEST_CASE("REPLAY rejects non-mutating commands in wal file") {
+  const auto wal_dir = unique_temp_path();
+  std::error_code ec;
+  std::filesystem::create_directories(wal_dir, ec);
+  REQUIRE_FALSE(ec);
+
+  const auto wal_file = wal_dir / "invalid.wal";
+  write_lines(wal_file, {"SET z \"1\"", "GET z"});
+
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+  std::string error;
+
+  REQUIRE_FALSE(replay_wal_file(wal_file, parser, store, error));
+  REQUIRE(error.find("non-mutating command") != std::string::npos);
+
   std::filesystem::remove_all(wal_dir, ec);
 }
