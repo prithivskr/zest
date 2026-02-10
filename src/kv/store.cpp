@@ -1,7 +1,10 @@
 #include "store.h"
 
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 bool Store::apply_set(std::string_view key, Value value) {
   auto it = values_.find(key);
@@ -70,3 +73,77 @@ bool Store::query_exists(std::string_view key) const {
 }
 
 std::size_t Store::query_size() const { return values_.size(); }
+
+std::optional<Store::Value> Store::execute(const Command &command) {
+  const std::string &name = command.name;
+
+  auto get_arg = [&](std::size_t idx) -> const StringObject * {
+    if (idx >= command.arguments.size()) {
+      return nullptr;
+    }
+    return std::get_if<StringObject>(&command.arguments[idx].value);
+  };
+
+  if (name == "SET") {
+    const auto *key = get_arg(0);
+    const auto *value = get_arg(1);
+    if (!key || !value) {
+      return std::nullopt;
+    }
+    apply_set(key->to_string(), StoreValue{*value});
+    return StoreValue{*value};
+  }
+
+  if (name == "GET") {
+    const auto *key = get_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    return query_get(key->to_string());
+  }
+
+  if (name == "DEL") {
+    const auto *key = get_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    apply_delete(key->to_string());
+    return std::nullopt;
+  }
+
+  if (name == "CLEAR") {
+    apply_clear();
+    return std::nullopt;
+  }
+
+  if (name == "INCR") {
+    const auto *key = get_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    auto result = apply_incrby(key->to_string(), 1);
+    if (!result) {
+      return std::nullopt;
+    }
+    return StoreValue{StringObject::from(*result)};
+  }
+
+  if (name == "INCRBY") {
+    const auto *key = get_arg(0);
+    const auto *delta_obj = get_arg(1);
+    if (!key || !delta_obj) {
+      return std::nullopt;
+    }
+    auto delta = delta_obj->as_int();
+    if (!delta) {
+      return std::nullopt;
+    }
+    auto result = apply_incrby(key->to_string(), *delta);
+    if (!result) {
+      return std::nullopt;
+    }
+    return StoreValue{StringObject::from(*result)};
+  }
+
+  return std::nullopt;
+}

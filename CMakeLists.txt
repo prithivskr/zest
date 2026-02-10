@@ -15,6 +15,11 @@ add_library(zest_lib
 )
 target_include_directories(zest_lib PUBLIC src src/types src/kv)
 
+add_executable(zest_cli
+  src/main.cpp
+)
+target_link_libraries(zest_cli PRIVATE zest_lib)
+
 include(CTest)
 
 if(BUILD_TESTING)

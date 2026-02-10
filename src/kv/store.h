@@ -4,12 +4,13 @@
 #include "common/transparent_string.h"
 #include "kv/store_value.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <cstdint>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 class Store {
 public:
@@ -27,6 +28,8 @@ public:
 
   bool query_exists(std::string_view key) const;
   std::size_t query_size() const;
+
+  std::optional<Value> execute(const Command &command);
 
 private:
   std::unordered_map<Key, Value, zest::TransparentStringHash,
