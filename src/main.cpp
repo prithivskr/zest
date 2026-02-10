@@ -40,6 +40,15 @@ int main() {
 
   CommandParser parser(registry);
   Store store;
+  std::string replay_warning;
+  if (!replay_wal_file(wal->file_path(), parser, store, replay_warning)) {
+    std::cerr << "Failed to recover from write-ahead log: " << replay_warning
+              << "\n";
+    return 1;
+  }
+  if (!replay_warning.empty()) {
+    std::cerr << "WAL recovery warning: " << replay_warning << "\n";
+  }
 
   std::string line;
   while (true) {
@@ -76,6 +85,9 @@ int main() {
                            replay_error)) {
         std::cout << "(error) " << replay_error << "\n";
         continue;
+      }
+      if (!replay_error.empty()) {
+        std::cout << "(warning) " << replay_error << "\n";
       }
 
       std::cout << "OK\n";

@@ -78,7 +78,7 @@ TEST_CASE("WAL can record only mutating commands") {
 
   const auto lines = read_lines(wal->file_path());
   REQUIRE(lines == std::vector<std::string>{"SET z \"001\"", "INCR z", "DEL z",
-                                             "CLEAR"});
+                                            "CLEAR"});
 
   std::error_code ec;
   std::filesystem::remove_all(wal_dir, ec);
@@ -106,14 +106,14 @@ TEST_CASE("REPLAY loads mutating commands from a wal file") {
   std::filesystem::remove_all(wal_dir, ec);
 }
 
-TEST_CASE("REPLAY rejects non-mutating commands in wal file") {
+TEST_CASE("REPLAY stops at non-mutating commands in wal file") {
   const auto wal_dir = unique_temp_path();
   std::error_code ec;
   std::filesystem::create_directories(wal_dir, ec);
   REQUIRE_FALSE(ec);
 
   const auto wal_file = wal_dir / "invalid.wal";
-  write_lines(wal_file, {"SET z \"1\"", "GET z"});
+  write_lines(wal_file, {"SET z \"1\"", "GET z", "SET z \"2\""});
 
   CommandRegistry registry;
   REQUIRE(register_builtin_commands(registry));
@@ -121,8 +121,33 @@ TEST_CASE("REPLAY rejects non-mutating commands in wal file") {
   Store store;
   std::string error;
 
-  REQUIRE_FALSE(replay_wal_file(wal_file, parser, store, error));
+  REQUIRE(replay_wal_file(wal_file, parser, store, error));
   REQUIRE(error.find("non-mutating command") != std::string::npos);
+  REQUIRE(std::get<StringObject>(*store.query_get("z")).to_string() == "1");
+
+  std::filesystem::remove_all(wal_dir, ec);
+}
+
+TEST_CASE("REPLAY stops at malformed lines and keeps prefix") {
+  const auto wal_dir = unique_temp_path();
+  std::error_code ec;
+  std::filesystem::create_directories(wal_dir, ec);
+  REQUIRE_FALSE(ec);
+
+  const auto wal_file = wal_dir / "malformed.wal";
+  write_lines(wal_file, {"SET a \"1\"", "SET b \"unterminated", "SET c \"1\""});
+
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+  std::string error;
+
+  REQUIRE(replay_wal_file(wal_file, parser, store, error));
+  REQUIRE(error.find("malformed line 2") != std::string::npos);
+  REQUIRE(store.query_get("a").has_value());
+  REQUIRE_FALSE(store.query_get("b").has_value());
+  REQUIRE_FALSE(store.query_get("c").has_value());
 
   std::filesystem::remove_all(wal_dir, ec);
 }

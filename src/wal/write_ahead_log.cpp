@@ -3,16 +3,64 @@
 #include "commands/command_parser.h"
 #include "kv/store.h"
 
+#include <cerrno>
 #include <cstddef>
+#include <cstring>
+#include <fcntl.h>
 #include <fstream>
-#include <ios>
+#include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 
-WriteAheadLog::WriteAheadLog(std::filesystem::path file_path,
-                             std::ofstream stream)
-    : file_path_(std::move(file_path)), stream_(std::move(stream)) {}
+bool write_all(int fd, std::string_view buffer, std::string &error,
+               const std::filesystem::path &path) {
+  std::size_t written = 0;
+  while (written < buffer.size()) {
+    const ssize_t bytes =
+        ::write(fd, buffer.data() + written, buffer.size() - written);
+    if (bytes < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      error = "failed writing wal file '" + path.string() +
+              "': " + std::strerror(errno);
+      return false;
+    }
+    written += static_cast<std::size_t>(bytes);
+  }
+
+  return true;
+}
+
+WriteAheadLog::WriteAheadLog(std::filesystem::path file_path, int fd)
+    : file_path_(std::move(file_path)), fd_(fd) {}
+
+WriteAheadLog::WriteAheadLog(WriteAheadLog &&other) noexcept
+    : file_path_(std::move(other.file_path_)), fd_(other.fd_) {
+  other.fd_ = -1;
+}
+
+WriteAheadLog &WriteAheadLog::operator=(WriteAheadLog &&other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+
+  if (fd_ >= 0) {
+    ::close(fd_);
+  }
+  file_path_ = std::move(other.file_path_);
+  fd_ = other.fd_;
+  other.fd_ = -1;
+  return *this;
+}
+
+WriteAheadLog::~WriteAheadLog() {
+  if (fd_ >= 0) {
+    ::close(fd_);
+  }
+}
 
 std::optional<WriteAheadLog>
 WriteAheadLog::create(std::filesystem::path directory, std::string &error) {
@@ -25,21 +73,26 @@ WriteAheadLog::create(std::filesystem::path directory, std::string &error) {
   }
 
   auto file_path = std::move(directory) / "commands.wal";
-  std::ofstream stream(file_path, std::ios::out | std::ios::app);
-  if (!stream.is_open()) {
-    error = "failed to open wal file '" + file_path.string() + "'";
+  const int fd = ::open(file_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+  if (fd < 0) {
+    error = "failed to open wal file '" + file_path.string() +
+            "': " + std::strerror(errno);
     return std::nullopt;
   }
 
-  return WriteAheadLog(std::move(file_path), std::move(stream));
+  return WriteAheadLog(std::move(file_path), fd);
 }
 
 bool WriteAheadLog::append(std::string_view command_line, std::string &error) {
-  stream_ << command_line << '\n';
-  stream_.flush();
-
-  if (!stream_) {
-    error = "failed to append to wal file '" + file_path_.string() + "'";
+  if (!write_all(fd_, command_line, error, file_path_)) {
+    return false;
+  }
+  if (!write_all(fd_, "\n", error, file_path_)) {
+    return false;
+  }
+  if (::fsync(fd_) != 0) {
+    error = "failed syncing wal file '" + file_path_.string() +
+            "': " + std::strerror(errno);
     return false;
   }
 
@@ -53,6 +106,7 @@ const std::filesystem::path &WriteAheadLog::file_path() const {
 bool replay_wal_file(const std::filesystem::path &file_path,
                      const CommandParser &parser, Store &store,
                      std::string &error) {
+  error.clear();
   std::ifstream in(file_path);
   if (!in.is_open()) {
     error = "failed to open replay wal file '" + file_path.string() + "'";
@@ -70,22 +124,22 @@ bool replay_wal_file(const std::filesystem::path &file_path,
     auto parsed = parser.parse(line);
     if (std::holds_alternative<ParseError>(parsed)) {
       const auto &parse_error = std::get<ParseError>(parsed);
-      error = "replay parse error at line " + std::to_string(line_number) +
-              ": " + parse_error.message;
-      return false;
+      error = "replay stopped at malformed line " +
+              std::to_string(line_number) + ": " + parse_error.message;
+      break;
     }
 
     const auto &command = std::get<ParsedCommand>(parsed);
     if (command.type == CommandType::Replay) {
-      error = "replay does not allow nested REPLAY commands (line " +
-              std::to_string(line_number) + ")";
-      return false;
+      error = "replay stopped at malformed line " +
+              std::to_string(line_number) + ": nested REPLAY is not allowed";
+      break;
     }
 
     if (!command.mutating) {
-      error = "replay rejected non-mutating command at line " +
-              std::to_string(line_number);
-      return false;
+      error = "replay stopped at malformed line " +
+              std::to_string(line_number) + ": non-mutating command in WAL";
+      break;
     }
 
     store.execute(command);
