@@ -47,21 +47,30 @@ int main() {
     const auto &cmd = std::get<ParsedCommand>(result);
     auto exec_result = store.execute(cmd);
 
-    if (cmd.name == "SET" || cmd.name == "DEL" || cmd.name == "CLEAR") {
+    switch (cmd.type) {
+    case CommandType::Set:
+    case CommandType::Del:
+    case CommandType::Clear:
       std::cout << "OK\n";
-      continue;
+      break;
+    case CommandType::Get:
+    case CommandType::Incr:
+    case CommandType::IncrBy: {
+      if (!exec_result) {
+        std::cout << "(nil)\n";
+        break;
+      }
+      auto rendered = render_value(*exec_result);
+      if (rendered) {
+        std::cout << *rendered << "\n";
+      } else {
+        std::cout << "(unsupported type)\n";
+      }
+      break;
     }
-
-    if (!exec_result) {
-      std::cout << "(nil)\n";
-      continue;
-    }
-
-    auto rendered = render_value(*exec_result);
-    if (rendered) {
-      std::cout << *rendered << "\n";
-    } else {
-      std::cout << "(unsupported type)\n";
+    case CommandType::Unknown:
+      std::cout << "(error) unsupported command\n";
+      break;
     }
   }
 

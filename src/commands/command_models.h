@@ -6,6 +6,8 @@
 #include <variant>
 #include <vector>
 
+enum class CommandType { Unknown, Set, Get, Del, Clear, Incr, IncrBy };
+
 enum class ArgumentType { StringObject };
 
 struct ArgumentSpec {
@@ -17,6 +19,7 @@ struct ArgumentSpec {
 
 struct CommandSpec {
   std::string name;
+  CommandType type = CommandType::Unknown;
   std::vector<ArgumentSpec> arguments;
   bool mutating = false;
 };
@@ -30,6 +33,7 @@ struct CommandArgument {
 
 struct Command {
   std::string name;
+  CommandType type = CommandType::Unknown;
   std::vector<CommandArgument> arguments;
   bool mutating = false;
 };

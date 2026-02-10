@@ -30,6 +30,8 @@ public:
   std::size_t query_size() const;
 
   std::optional<Value> execute(const Command &command);
+  std::vector<std::optional<Value>>
+  execute(const std::vector<Command> &commands);
 
 private:
   std::unordered_map<Key, Value, zest::TransparentStringHash,

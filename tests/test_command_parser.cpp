@@ -8,31 +8,37 @@
 TEST_CASE("Command registry validates command definitions") {
   CommandRegistry registry;
 
-  REQUIRE_FALSE(registry.define(CommandSpec{"", {}}));
-  REQUIRE_FALSE(
-      registry.define(CommandSpec{"SET", {{"", ArgumentType::StringObject}}}));
+  REQUIRE_FALSE(registry.define(CommandSpec{"", CommandType::Unknown, {}}));
+  REQUIRE_FALSE(registry.define(CommandSpec{
+      "SET", CommandType::Set, {{"", ArgumentType::StringObject}}}));
   REQUIRE_FALSE(registry.define(
-      CommandSpec{"BAD",
+      CommandSpec{"BAD", CommandType::Unknown,
                   {{"a", ArgumentType::StringObject, false, true},
                    {"b", ArgumentType::StringObject, false, false}}}));
 
-  REQUIRE(registry.define(CommandSpec{"SET",
-                                      {{"key", ArgumentType::StringObject},
-                                       {"value", ArgumentType::StringObject}},
-                                      true}));
-  REQUIRE_FALSE(registry.define(CommandSpec{"set", {}}));
+  REQUIRE(registry.define(CommandSpec{
+      "SET",
+      CommandType::Set,
+      {{"key", ArgumentType::StringObject},
+       {"value", ArgumentType::StringObject}},
+      true}));
+  REQUIRE_FALSE(registry.define(CommandSpec{"set", CommandType::Set, {}}));
 }
 
 TEST_CASE("Parser handles inline commands with StoreValue") {
   CommandRegistry registry;
-  REQUIRE(registry.define(CommandSpec{"SET",
-                                      {{"key", ArgumentType::StringObject},
-                                       {"value", ArgumentType::StringObject}},
-                                      true}));
-  REQUIRE(registry.define(CommandSpec{"INCRBY",
-                                      {{"key", ArgumentType::StringObject},
-                                       {"delta", ArgumentType::StringObject}},
-                                      true}));
+  REQUIRE(registry.define(CommandSpec{
+      "SET",
+      CommandType::Set,
+      {{"key", ArgumentType::StringObject},
+       {"value", ArgumentType::StringObject}},
+      true}));
+  REQUIRE(registry.define(CommandSpec{
+      "INCRBY",
+      CommandType::IncrBy,
+      {{"key", ArgumentType::StringObject},
+       {"delta", ArgumentType::StringObject}},
+      true}));
 
   CommandParser parser(registry);
 
@@ -59,12 +65,14 @@ TEST_CASE("Parser handles optional and variadic arguments") {
   CommandRegistry registry;
   REQUIRE(registry.define(CommandSpec{
       "SADD",
+      CommandType::Unknown,
       {{"key", ArgumentType::StringObject},
        {"member", ArgumentType::StringObject, false, true}},
       true,
   }));
   REQUIRE(registry.define(CommandSpec{
       "GETRANGE",
+      CommandType::Unknown,
       {{"key", ArgumentType::StringObject},
        {"start", ArgumentType::StringObject},
        {"stop", ArgumentType::StringObject, true, false}},
@@ -95,14 +103,16 @@ TEST_CASE("Parser handles optional and variadic arguments") {
 
 TEST_CASE("Parser returns meaningful errors") {
   CommandRegistry registry;
-  REQUIRE(
-      registry.define(CommandSpec{"INCRBY",
-                                  {{"key", ArgumentType::StringObject},
-                                   {"delta", ArgumentType::StringObject}}}));
-  REQUIRE(
-      registry.define(CommandSpec{"SET",
-                                  {{"key", ArgumentType::StringObject},
-                                   {"value", ArgumentType::StringObject}}}));
+  REQUIRE(registry.define(CommandSpec{
+      "INCRBY",
+      CommandType::IncrBy,
+      {{"key", ArgumentType::StringObject},
+       {"delta", ArgumentType::StringObject}}}));
+  REQUIRE(registry.define(CommandSpec{
+      "SET",
+      CommandType::Set,
+      {{"key", ArgumentType::StringObject},
+       {"value", ArgumentType::StringObject}}}));
 
   CommandParser parser(registry);
 

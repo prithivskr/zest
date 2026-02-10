@@ -75,8 +75,6 @@ bool Store::query_exists(std::string_view key) const {
 std::size_t Store::query_size() const { return values_.size(); }
 
 std::optional<Store::Value> Store::execute(const Command &command) {
-  const std::string &name = command.name;
-
   auto get_arg = [&](std::size_t idx) -> const StringObject * {
     if (idx >= command.arguments.size()) {
       return nullptr;
@@ -84,7 +82,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     return std::get_if<StringObject>(&command.arguments[idx].value);
   };
 
-  if (name == "SET") {
+  switch (command.type) {
+  case CommandType::Set: {
     const auto *key = get_arg(0);
     const auto *value = get_arg(1);
     if (!key || !value) {
@@ -93,16 +92,14 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     apply_set(key->to_string(), StoreValue{*value});
     return StoreValue{*value};
   }
-
-  if (name == "GET") {
+  case CommandType::Get: {
     const auto *key = get_arg(0);
     if (!key) {
       return std::nullopt;
     }
     return query_get(key->to_string());
   }
-
-  if (name == "DEL") {
+  case CommandType::Del: {
     const auto *key = get_arg(0);
     if (!key) {
       return std::nullopt;
@@ -110,13 +107,11 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     apply_delete(key->to_string());
     return std::nullopt;
   }
-
-  if (name == "CLEAR") {
+  case CommandType::Clear: {
     apply_clear();
     return std::nullopt;
   }
-
-  if (name == "INCR") {
+  case CommandType::Incr: {
     const auto *key = get_arg(0);
     if (!key) {
       return std::nullopt;
@@ -127,8 +122,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return StoreValue{StringObject::from(*result)};
   }
-
-  if (name == "INCRBY") {
+  case CommandType::IncrBy: {
     const auto *key = get_arg(0);
     const auto *delta_obj = get_arg(1);
     if (!key || !delta_obj) {
@@ -144,6 +138,21 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return StoreValue{StringObject::from(*result)};
   }
+  case CommandType::Unknown:
+    return std::nullopt;
+  }
 
   return std::nullopt;
+}
+
+std::vector<std::optional<Store::Value>>
+Store::execute(const std::vector<Command> &commands) {
+  std::vector<std::optional<Store::Value>> results;
+  results.reserve(commands.size());
+
+  for (const auto &cmd : commands) {
+    results.push_back(execute(cmd));
+  }
+
+  return results;
 }
