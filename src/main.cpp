@@ -21,6 +21,18 @@ std::optional<std::string> render_value(const StoreValue &value, bool quote) {
     const auto text = str_obj->to_string();
     return quote ? quote_string(text) : text;
   }
+  if (const auto *list_obj = std::get_if<ListObject>(&value)) {
+    std::ostringstream out;
+    out << "[";
+    for (std::size_t i = 0; i < list_obj->values.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(list_obj->values[i].to_string());
+    }
+    out << "]";
+    return out.str();
+  }
   return std::nullopt;
 }
 
@@ -112,12 +124,22 @@ int main() {
       break;
     case CommandType::Get:
     case CommandType::Incr:
-    case CommandType::IncrBy: {
+    case CommandType::IncrBy:
+    case CommandType::LPush:
+    case CommandType::RPush:
+    case CommandType::LPop:
+    case CommandType::RPop:
+    case CommandType::LLen:
+    case CommandType::LIndex:
+    case CommandType::LRange:
+    case CommandType::LRem: {
       if (!exec_result) {
         std::cout << "(nil)\n";
         break;
       }
-      const bool quote = cmd.type == CommandType::Get;
+      const bool quote =
+          cmd.type == CommandType::Get || cmd.type == CommandType::LPop ||
+          cmd.type == CommandType::RPop || cmd.type == CommandType::LIndex;
       auto rendered = render_value(*exec_result, quote);
       if (rendered) {
         std::cout << *rendered << "\n";

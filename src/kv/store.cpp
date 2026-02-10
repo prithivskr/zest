@@ -1,10 +1,73 @@
 #include "store.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+namespace {
+
+std::optional<std::size_t> normalize_index(std::size_t len, int64_t index) {
+  int64_t normalized = index;
+  if (normalized < 0) {
+    normalized += static_cast<int64_t>(len);
+  }
+
+  if (normalized < 0 || normalized >= static_cast<int64_t>(len)) {
+    return std::nullopt;
+  }
+
+  return static_cast<std::size_t>(normalized);
+}
+
+std::optional<std::pair<std::size_t, std::size_t>>
+normalize_range(std::size_t len, int64_t start, int64_t stop) {
+  if (len == 0) {
+    return std::nullopt;
+  }
+
+  int64_t normalized_start = start;
+  int64_t normalized_stop = stop;
+
+  if (normalized_start < 0) {
+    normalized_start += static_cast<int64_t>(len);
+  }
+  if (normalized_stop < 0) {
+    normalized_stop += static_cast<int64_t>(len);
+  }
+
+  if (normalized_start < 0) {
+    normalized_start = 0;
+  }
+  if (normalized_stop < 0) {
+    return std::nullopt;
+  }
+  if (normalized_start >= static_cast<int64_t>(len)) {
+    return std::nullopt;
+  }
+  if (normalized_stop >= static_cast<int64_t>(len)) {
+    normalized_stop = static_cast<int64_t>(len) - 1;
+  }
+  if (normalized_start > normalized_stop) {
+    return std::nullopt;
+  }
+
+  return std::pair{static_cast<std::size_t>(normalized_start),
+                   static_cast<std::size_t>(normalized_stop)};
+}
+
+std::optional<int64_t> as_int(const StringObject *obj) {
+  if (!obj) {
+    return std::nullopt;
+  }
+  return obj->as_int();
+}
+
+} // namespace
 
 bool Store::apply_set(std::string_view key, Value value) {
   auto it = values_.find(key);
@@ -87,6 +150,46 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return std::get_if<IdentifierObject>(&command.arguments[idx].value);
   };
+  auto get_or_create_list = [&](std::string_view key) -> ListObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      auto [inserted_it, _] =
+          values_.emplace(std::string(key), StoreValue{ListObject{}});
+      return std::get_if<ListObject>(&inserted_it->second);
+    }
+
+    auto *list = std::get_if<ListObject>(&it->second);
+    if (!list) {
+      it->second = StoreValue{ListObject{}};
+      list = std::get_if<ListObject>(&it->second);
+    }
+
+    return list;
+  };
+  auto get_list = [&](std::string_view key) -> ListObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<ListObject>(&it->second);
+  };
+  auto get_list_const = [&](std::string_view key) -> const ListObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<ListObject>(&it->second);
+  };
+  auto erase_if_list_empty = [&](std::string_view key) {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return;
+    }
+    auto *list = std::get_if<ListObject>(&it->second);
+    if (list && list->values.empty()) {
+      values_.erase(it);
+    }
+  };
 
   switch (command.type) {
   case CommandType::Set: {
@@ -143,6 +246,146 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return std::nullopt;
     }
     return StoreValue{StringObject::from(*result)};
+  }
+  case CommandType::LPush: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *list = get_or_create_list(key->to_string());
+    if (!list) {
+      return std::nullopt;
+    }
+
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      const auto *value = get_string_arg(i);
+      if (!value) {
+        return std::nullopt;
+      }
+      list->values.push_front(*value);
+    }
+
+    return StoreValue{
+        StringObject::from(static_cast<int64_t>(list->values.size()))};
+  }
+  case CommandType::RPush: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *list = get_or_create_list(key->to_string());
+    if (!list) {
+      return std::nullopt;
+    }
+
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      const auto *value = get_string_arg(i);
+      if (!value) {
+        return std::nullopt;
+      }
+      list->values.push_back(*value);
+    }
+
+    return StoreValue{
+        StringObject::from(static_cast<int64_t>(list->values.size()))};
+  }
+  case CommandType::LPop: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    auto *list = get_list(key->to_string());
+    if (!list || list->values.empty()) {
+      return std::nullopt;
+    }
+
+    StringObject out = list->values.front();
+    list->values.pop_front();
+    erase_if_list_empty(key->to_string());
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::RPop: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    auto *list = get_list(key->to_string());
+    if (!list || list->values.empty()) {
+      return std::nullopt;
+    }
+
+    StringObject out = list->values.back();
+    list->values.pop_back();
+    erase_if_list_empty(key->to_string());
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::LLen: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *list = get_list_const(key->to_string());
+    const int64_t len =
+        list ? static_cast<int64_t>(list->values.size()) : int64_t{0};
+    return StoreValue{StringObject::from(len)};
+  }
+  case CommandType::LIndex: {
+    const auto *key = get_identifier_arg(0);
+    const auto *index_obj = get_string_arg(1);
+    if (!key || !index_obj) {
+      return std::nullopt;
+    }
+
+    const auto *list = get_list_const(key->to_string());
+    if (!list) {
+      return std::nullopt;
+    }
+
+    auto index = as_int(index_obj);
+    if (!index) {
+      return std::nullopt;
+    }
+
+    auto normalized = normalize_index(list->values.size(), *index);
+    if (!normalized) {
+      return std::nullopt;
+    }
+
+    return StoreValue{list->values[*normalized]};
+  }
+  case CommandType::LRange: {
+    const auto *key = get_identifier_arg(0);
+    const auto *start_obj = get_string_arg(1);
+    const auto *stop_obj = get_string_arg(2);
+    if (!key || !start_obj || !stop_obj) {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    const auto *list = get_list_const(key->to_string());
+    if (!list) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto start = as_int(start_obj);
+    auto stop = as_int(stop_obj);
+    if (!start || !stop) {
+      return std::nullopt;
+    }
+
+    auto range = normalize_range(list->values.size(), *start, *stop);
+    if (!range) {
+      return StoreValue{std::move(out)};
+    }
+
+    for (std::size_t i = range->first; i <= range->second; ++i) {
+      out.values.push_back(list->values[i]);
+    }
+
+    return StoreValue{std::move(out)};
   }
   case CommandType::Replay:
     return std::nullopt;
