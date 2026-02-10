@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "commands/command_catalog.h"
 #include "commands/command_parser.h"
 
 #include <string>
@@ -112,6 +113,28 @@ TEST_CASE("Parser handles optional and variadic arguments") {
   REQUIRE(std::holds_alternative<ParsedCommand>(getrange));
   REQUIRE_FALSE(std::get<ParsedCommand>(getrange).mutating);
   REQUIRE(std::get<ParsedCommand>(getrange).arguments.size() == 2);
+}
+
+TEST_CASE("Parser handles list command argument shapes") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+
+  auto lpush = parser.parse("LPUSH mylist \"a\" \"b\" \"c\"");
+  REQUIRE(std::holds_alternative<ParsedCommand>(lpush));
+  const auto &lpush_cmd = std::get<ParsedCommand>(lpush);
+  REQUIRE(lpush_cmd.type == CommandType::LPush);
+  REQUIRE(lpush_cmd.arguments.size() == 4);
+
+  auto llen = parser.parse("LLEN mylist");
+  REQUIRE(std::holds_alternative<ParsedCommand>(llen));
+  REQUIRE(std::get<ParsedCommand>(llen).type == CommandType::LLen);
+  REQUIRE_FALSE(std::get<ParsedCommand>(llen).mutating);
+
+  auto lset = parser.parse("LSET mylist \"1\" \"x\"");
+  REQUIRE(std::holds_alternative<ParsedCommand>(lset));
+  REQUIRE(std::get<ParsedCommand>(lset).type == CommandType::LSet);
+  REQUIRE(std::get<ParsedCommand>(lset).mutating);
 }
 
 TEST_CASE("Parser returns meaningful errors") {
