@@ -21,8 +21,8 @@ struct ParsedToken {
   bool quoted = false;
 };
 
-std::optional<std::vector<ParsedToken>>
-tokenize_inline(std::string_view input, std::string &error) {
+std::optional<std::vector<ParsedToken>> tokenize_inline(std::string_view input,
+                                                        std::string &error) {
   std::vector<ParsedToken> tokens;
   std::size_t i = 0;
 
@@ -149,12 +149,15 @@ std::optional<ParsedArgument::Value> parse_value(const ParsedToken &token,
 
     auto identifier_error = validate_identifier(token.value);
     if (identifier_error) {
-      error =
-          "invalid identifier '" + token.value + "': " + *identifier_error;
+      error = "invalid identifier '" + token.value + "': " + *identifier_error;
       return std::nullopt;
     }
 
     return ParsedArgument::Value{IdentifierObject::from(token.value)};
+  }
+
+  if (spec.type == ArgumentType::Token) {
+    return ParsedArgument::Value{TokenObject::from(token.value)};
   }
 
   error = "unsupported argument type";

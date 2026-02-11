@@ -25,10 +25,34 @@ enum class CommandType {
   LRange,
   LSet,
   LRem,
-  LTrim
+  LTrim,
+  ZAdd,
+  ZRem,
+  ZPopMin,
+  ZPopMax,
+  ZMPop,
+  ZIncrBy,
+  ZScore,
+  ZMScore,
+  ZRank,
+  ZRevRank,
+  ZRange,
+  ZRangeByScore,
+  ZRevRangeByScore,
+  ZRevRange,
+  ZCard,
+  ZCount,
+  ZRemRangeByScore,
+  ZRemRangeByRank,
+  ZUnionStore,
+  ZInterStore,
+  ZDiffStore,
+  ZUnion,
+  ZInter,
+  ZDiff
 };
 
-enum class ArgumentType { StringObject, Identifier };
+enum class ArgumentType { StringObject, Identifier, Token };
 
 struct ArgumentSpec {
   std::string name;
@@ -52,8 +76,16 @@ struct IdentifierObject {
   std::string to_string() const { return value; }
 };
 
+struct TokenObject {
+  std::string value;
+
+  static TokenObject from(std::string_view s) { return {std::string(s)}; }
+
+  std::string to_string() const { return value; }
+};
+
 struct CommandArgument {
-  using Value = std::variant<StringObject, IdentifierObject>;
+  using Value = std::variant<StringObject, IdentifierObject, TokenObject>;
 
   std::string name;
   Value value;

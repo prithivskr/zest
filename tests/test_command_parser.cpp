@@ -13,38 +13,35 @@ TEST_CASE("Command registry validates command definitions") {
   REQUIRE_FALSE(registry.define(CommandSpec{
       "SET", CommandType::Set, {{"", ArgumentType::StringObject}}}));
   REQUIRE_FALSE(registry.define(
-      CommandSpec{"BAD", CommandType::Unknown,
+      CommandSpec{"BAD",
+                  CommandType::Unknown,
                   {{"a", ArgumentType::StringObject, false, true},
                    {"b", ArgumentType::StringObject, false, false}}}));
 
-  REQUIRE(registry.define(CommandSpec{
-      "SET",
-      CommandType::Set,
-      {{"key", ArgumentType::Identifier},
-       {"value", ArgumentType::StringObject}},
-      true}));
+  REQUIRE(registry.define(CommandSpec{"SET",
+                                      CommandType::Set,
+                                      {{"key", ArgumentType::Identifier},
+                                       {"value", ArgumentType::StringObject}},
+                                      true}));
   REQUIRE_FALSE(registry.define(CommandSpec{"set", CommandType::Set, {}}));
 }
 
 TEST_CASE("Parser handles inline commands with StoreValue") {
   CommandRegistry registry;
-  REQUIRE(registry.define(CommandSpec{
-      "SET",
-      CommandType::Set,
-      {{"key", ArgumentType::Identifier},
-       {"value", ArgumentType::StringObject}},
-      true}));
-  REQUIRE(registry.define(CommandSpec{
-      "INCRBY",
-      CommandType::IncrBy,
-      {{"key", ArgumentType::Identifier},
-       {"delta", ArgumentType::StringObject}},
-      true}));
-  REQUIRE(registry.define(CommandSpec{
-      "REPLAY",
-      CommandType::Replay,
-      {{"path", ArgumentType::StringObject}},
-      false}));
+  REQUIRE(registry.define(CommandSpec{"SET",
+                                      CommandType::Set,
+                                      {{"key", ArgumentType::Identifier},
+                                       {"value", ArgumentType::StringObject}},
+                                      true}));
+  REQUIRE(registry.define(CommandSpec{"INCRBY",
+                                      CommandType::IncrBy,
+                                      {{"key", ArgumentType::Identifier},
+                                       {"delta", ArgumentType::StringObject}},
+                                      true}));
+  REQUIRE(registry.define(CommandSpec{"REPLAY",
+                                      CommandType::Replay,
+                                      {{"path", ArgumentType::StringObject}},
+                                      false}));
 
   CommandParser parser(registry);
 
@@ -120,11 +117,20 @@ TEST_CASE("Parser handles list command argument shapes") {
   REQUIRE(register_builtin_commands(registry));
   CommandParser parser(registry);
 
+  auto set_unquoted = parser.parse("SET mykey hello");
+  REQUIRE(std::holds_alternative<ParsedCommand>(set_unquoted));
+  const auto &set_cmd = std::get<ParsedCommand>(set_unquoted);
+  REQUIRE(set_cmd.type == CommandType::Set);
+  REQUIRE(std::holds_alternative<TokenObject>(set_cmd.arguments[1].value));
+  REQUIRE(std::get<TokenObject>(set_cmd.arguments[1].value).to_string() ==
+          "hello");
+
   auto lpush = parser.parse("LPUSH mylist \"a\" \"b\" \"c\"");
   REQUIRE(std::holds_alternative<ParsedCommand>(lpush));
   const auto &lpush_cmd = std::get<ParsedCommand>(lpush);
   REQUIRE(lpush_cmd.type == CommandType::LPush);
   REQUIRE(lpush_cmd.arguments.size() == 4);
+  REQUIRE(std::holds_alternative<TokenObject>(lpush_cmd.arguments[1].value));
 
   auto llen = parser.parse("LLEN mylist");
   REQUIRE(std::holds_alternative<ParsedCommand>(llen));
@@ -135,20 +141,50 @@ TEST_CASE("Parser handles list command argument shapes") {
   REQUIRE(std::holds_alternative<ParsedCommand>(lset));
   REQUIRE(std::get<ParsedCommand>(lset).type == CommandType::LSet);
   REQUIRE(std::get<ParsedCommand>(lset).mutating);
+
+  auto replay_unquoted = parser.parse("REPLAY wal/commands.wal");
+  REQUIRE(std::holds_alternative<ParsedCommand>(replay_unquoted));
+  REQUIRE(std::get<ParsedCommand>(replay_unquoted).type == CommandType::Replay);
+  REQUIRE(std::holds_alternative<TokenObject>(
+      std::get<ParsedCommand>(replay_unquoted).arguments[0].value));
+}
+
+TEST_CASE("Parser handles sorted set command argument shapes") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+
+  auto zadd = parser.parse("ZADD leaderboard NX CH 10 alice 20 bob");
+  REQUIRE(std::holds_alternative<ParsedCommand>(zadd));
+  const auto &zadd_cmd = std::get<ParsedCommand>(zadd);
+  REQUIRE(zadd_cmd.type == CommandType::ZAdd);
+  REQUIRE(zadd_cmd.mutating);
+  REQUIRE(zadd_cmd.arguments.size() == 7);
+  REQUIRE(std::get<TokenObject>(zadd_cmd.arguments[1].value).to_string() ==
+          "NX");
+
+  auto zrange = parser.parse("ZRANGE leaderboard 0 -1 WITHSCORES");
+  REQUIRE(std::holds_alternative<ParsedCommand>(zrange));
+  REQUIRE(std::get<ParsedCommand>(zrange).type == CommandType::ZRange);
+
+  auto zunionstore = parser.parse("ZUNIONSTORE out 2 a b WEIGHTS 2 3");
+  REQUIRE(std::holds_alternative<ParsedCommand>(zunionstore));
+  REQUIRE(std::get<ParsedCommand>(zunionstore).type ==
+          CommandType::ZUnionStore);
 }
 
 TEST_CASE("Parser returns meaningful errors") {
   CommandRegistry registry;
-  REQUIRE(registry.define(CommandSpec{
-      "INCRBY",
-      CommandType::IncrBy,
-      {{"key", ArgumentType::Identifier},
-       {"delta", ArgumentType::StringObject}}}));
-  REQUIRE(registry.define(CommandSpec{
-      "SET",
-      CommandType::Set,
-      {{"key", ArgumentType::Identifier},
-       {"value", ArgumentType::StringObject}}}));
+  REQUIRE(
+      registry.define(CommandSpec{"INCRBY",
+                                  CommandType::IncrBy,
+                                  {{"key", ArgumentType::Identifier},
+                                   {"delta", ArgumentType::StringObject}}}));
+  REQUIRE(
+      registry.define(CommandSpec{"SET",
+                                  CommandType::Set,
+                                  {{"key", ArgumentType::Identifier},
+                                   {"value", ArgumentType::StringObject}}}));
 
   CommandParser parser(registry);
 
