@@ -137,10 +137,65 @@ TEST_CASE("Store executes Redis-like list commands") {
   REQUIRE(popped.has_value());
   REQUIRE(std::get<StringObject>(*popped).to_string() == "mango");
 
+  auto removed = run("LREM fruits \"0\" \"apple\"");
+  REQUIRE(removed.has_value());
+  REQUIRE(std::get<StringObject>(*removed).as_int().value() == 1);
+
   auto last = run("LRANGE fruits \"0\" \"-1\"");
   REQUIRE(last.has_value());
   const auto &remaining = std::get<ListObject>(*last).values;
-  REQUIRE(remaining.size() == 2);
-  REQUIRE(remaining[0].to_string() == "apple");
-  REQUIRE(remaining[1].to_string() == "banana");
+  REQUIRE(remaining.size() == 1);
+  REQUIRE(remaining[0].to_string() == "banana");
+}
+
+TEST_CASE("List commands support index math, trimming, and empty-key behavior") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto missing_len = run("LLEN absent");
+  REQUIRE(missing_len.has_value());
+  REQUIRE(std::get<StringObject>(*missing_len).as_int().value() == 0);
+
+  auto missing_pop = run("RPOP absent");
+  REQUIRE_FALSE(missing_pop.has_value());
+
+  auto missing_range = run("LRANGE absent \"0\" \"-1\"");
+  REQUIRE(missing_range.has_value());
+  REQUIRE(std::get<ListObject>(*missing_range).values.empty());
+
+  auto pushed = run("RPUSH nums \"a\" \"b\" \"c\"");
+  REQUIRE(pushed.has_value());
+  REQUIRE(std::get<StringObject>(*pushed).as_int().value() == 3);
+
+  auto tail = run("LINDEX nums \"-1\"");
+  REQUIRE(tail.has_value());
+  REQUIRE(std::get<StringObject>(*tail).to_string() == "c");
+
+  auto set_ok = run("LSET nums \"1\" \"x\"");
+  REQUIRE(set_ok.has_value());
+  REQUIRE(std::get<StringObject>(*set_ok).to_string() == "x");
+
+  auto set_bad = run("LSET nums \"99\" \"oops\"");
+  REQUIRE_FALSE(set_bad.has_value());
+
+  auto trim = run("LTRIM nums \"1\" \"-1\"");
+  REQUIRE_FALSE(trim.has_value());
+
+  auto ranged = run("LRANGE nums \"0\" \"-1\"");
+  REQUIRE(ranged.has_value());
+  const auto &trimmed = std::get<ListObject>(*ranged).values;
+  REQUIRE(trimmed.size() == 2);
+  REQUIRE(trimmed[0].to_string() == "x");
+  REQUIRE(trimmed[1].to_string() == "c");
+
+  auto out_of_range = run("LINDEX nums \"5\"");
+  REQUIRE_FALSE(out_of_range.has_value());
 }

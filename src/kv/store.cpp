@@ -387,6 +387,135 @@ std::optional<Store::Value> Store::execute(const Command &command) {
 
     return StoreValue{std::move(out)};
   }
+  case CommandType::LSet: {
+    const auto *key = get_identifier_arg(0);
+    const auto *index_obj = get_string_arg(1);
+    const auto *value_obj = get_string_arg(2);
+    if (!key || !index_obj || !value_obj) {
+      return std::nullopt;
+    }
+
+    auto *list = get_list(key->to_string());
+    if (!list) {
+      return std::nullopt;
+    }
+
+    auto index = as_int(index_obj);
+    if (!index) {
+      return std::nullopt;
+    }
+
+    auto normalized = normalize_index(list->values.size(), *index);
+    if (!normalized) {
+      return std::nullopt;
+    }
+
+    list->values[*normalized] = *value_obj;
+    return StoreValue{*value_obj};
+  }
+  case CommandType::LRem: {
+    const auto *key = get_identifier_arg(0);
+    const auto *count_obj = get_string_arg(1);
+    const auto *value_obj = get_string_arg(2);
+    if (!key || !count_obj || !value_obj) {
+      return std::nullopt;
+    }
+
+    auto *list = get_list(key->to_string());
+    if (!list || list->values.empty()) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    auto count = as_int(count_obj);
+    if (!count) {
+      return std::nullopt;
+    }
+
+    std::vector<bool> remove_mask(list->values.size(), false);
+    int64_t removed = 0;
+    if (*count == 0) {
+      for (std::size_t i = 0; i < list->values.size(); ++i) {
+        if (list->values[i] == *value_obj) {
+          remove_mask[i] = true;
+          ++removed;
+        }
+      }
+    } else {
+      uint64_t limit;
+      if (*count > 0) {
+        limit = static_cast<uint64_t>(*count);
+      } else if (*count == std::numeric_limits<int64_t>::min()) {
+        limit = std::numeric_limits<uint64_t>::max();
+      } else {
+        limit = static_cast<uint64_t>(-*count);
+      }
+
+      if (*count > 0) {
+        for (std::size_t i = 0; i < list->values.size(); ++i) {
+          if (list->values[i] == *value_obj &&
+              static_cast<uint64_t>(removed) < limit) {
+            remove_mask[i] = true;
+            ++removed;
+          }
+        }
+      } else {
+        for (std::size_t i = list->values.size(); i > 0; --i) {
+          const std::size_t idx = i - 1;
+          if (list->values[idx] == *value_obj &&
+              static_cast<uint64_t>(removed) < limit) {
+            remove_mask[idx] = true;
+            ++removed;
+          }
+        }
+      }
+    }
+
+    if (removed > 0) {
+      std::deque<StringObject> updated;
+      for (std::size_t i = 0; i < list->values.size(); ++i) {
+        if (!remove_mask[i]) {
+          updated.push_back(list->values[i]);
+        }
+      }
+      list->values = std::move(updated);
+      erase_if_list_empty(key->to_string());
+    }
+
+    return StoreValue{StringObject::from(removed)};
+  }
+  case CommandType::LTrim: {
+    const auto *key = get_identifier_arg(0);
+    const auto *start_obj = get_string_arg(1);
+    const auto *stop_obj = get_string_arg(2);
+    if (!key || !start_obj || !stop_obj) {
+      return std::nullopt;
+    }
+
+    auto *list = get_list(key->to_string());
+    if (!list) {
+      return std::nullopt;
+    }
+
+    auto start = as_int(start_obj);
+    auto stop = as_int(stop_obj);
+    if (!start || !stop) {
+      return std::nullopt;
+    }
+
+    auto range = normalize_range(list->values.size(), *start, *stop);
+    if (!range) {
+      values_.erase(key->to_string());
+      return std::nullopt;
+    }
+
+    std::deque<StringObject> updated;
+    for (std::size_t i = range->first; i <= range->second; ++i) {
+      updated.push_back(list->values[i]);
+    }
+    list->values = std::move(updated);
+    erase_if_list_empty(key->to_string());
+    return std::nullopt;
+  }
   case CommandType::Replay:
     return std::nullopt;
   case CommandType::Unknown:

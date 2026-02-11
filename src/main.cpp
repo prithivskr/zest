@@ -119,8 +119,16 @@ int main() {
     case CommandType::Set:
     case CommandType::Del:
     case CommandType::Clear:
+    case CommandType::LTrim:
     case CommandType::Replay:
       std::cout << "OK\n";
+      break;
+    case CommandType::LSet:
+      if (exec_result) {
+        std::cout << "OK\n";
+      } else {
+        std::cout << "(error) index out of range\n";
+      }
       break;
     case CommandType::Get:
     case CommandType::Incr:
