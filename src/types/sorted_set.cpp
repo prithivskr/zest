@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <random>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -14,6 +13,28 @@ SortedSet::SortedSet()
     : head_(std::make_unique<SkipNode>("", 0.0, MAX_LEVEL)),
       rng_(static_cast<std::mt19937::result_type>(
           std::chrono::steady_clock::now().time_since_epoch().count())) {}
+
+SortedSet::SortedSet(const SortedSet &other) : SortedSet() {
+  const auto items = other.range_by_rank(0, -1);
+  for (const auto &it : items) {
+    add(it.item, it.score);
+  }
+}
+
+SortedSet &SortedSet::operator=(const SortedSet &other) {
+  if (this == &other) {
+    return *this;
+  }
+
+  free_nodes();
+  scores_.clear();
+  const auto items = other.range_by_rank(0, -1);
+  for (const auto &it : items) {
+    add(it.item, it.score);
+  }
+
+  return *this;
+}
 
 SortedSet::SortedSet(SortedSet &&other)
     : head_(std::move(other.head_)), tail_(other.tail_), level_(other.level_),

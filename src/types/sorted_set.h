@@ -26,8 +26,8 @@ public:
   SortedSet();
   ~SortedSet();
 
-  SortedSet(const SortedSet &) = delete;
-  SortedSet &operator=(const SortedSet &) = delete;
+  SortedSet(const SortedSet &other);
+  SortedSet &operator=(const SortedSet &other);
 
   SortedSet(SortedSet &&other);
   SortedSet &operator=(SortedSet &&other);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "types/sorted_set.h"
+
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -8,10 +10,7 @@
 #include <variant>
 
 struct StringObject {
-  enum class Encoding {
-    Int,
-    Str
-  };
+  enum class Encoding { Int, Str };
 
   Encoding encoding;
   std::variant<int64_t, std::string> data;
@@ -33,4 +32,10 @@ struct ListObject {
 
 bool operator==(const ListObject &lhs, const ListObject &rhs);
 
-using StoreValue = std::variant<StringObject, ListObject>;
+struct SortedSetObject {
+  SortedSet values;
+};
+
+bool operator==(const SortedSetObject &lhs, const SortedSetObject &rhs);
+
+using StoreValue = std::variant<StringObject, ListObject, SortedSetObject>;

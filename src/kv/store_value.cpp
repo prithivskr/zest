@@ -17,6 +17,27 @@ bool operator==(const ListObject &lhs, const ListObject &rhs) {
   return lhs.values == rhs.values;
 }
 
+bool operator==(const SortedSetObject &lhs, const SortedSetObject &rhs) {
+  if (lhs.values.cardinality() != rhs.values.cardinality()) {
+    return false;
+  }
+
+  const auto lhs_items = lhs.values.range_by_rank(0, -1);
+  const auto rhs_items = rhs.values.range_by_rank(0, -1);
+  if (lhs_items.size() != rhs_items.size()) {
+    return false;
+  }
+
+  for (std::size_t i = 0; i < lhs_items.size(); ++i) {
+    if (lhs_items[i].item != rhs_items[i].item ||
+        lhs_items[i].score != rhs_items[i].score) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 StringObject StringObject::from(std::string_view s) {
   int64_t n;
   auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
