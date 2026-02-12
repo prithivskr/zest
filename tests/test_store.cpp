@@ -420,3 +420,56 @@ TEST_CASE("Store executes regular set random and move commands") {
   REQUIRE(moved_missing.has_value());
   REQUIRE(std::get<StringObject>(*moved_missing).as_int().value() == 0);
 }
+
+TEST_CASE("Store executes regular set set-ops") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  REQUIRE(run("SADD s1 a b c").has_value());
+  REQUIRE(run("SADD s2 b c d").has_value());
+
+  auto union_out = run("SUNION s1 s2");
+  REQUIRE(union_out.has_value());
+  REQUIRE(std::get<ListObject>(*union_out).values.size() == 4);
+
+  auto inter_out = run("SINTER s1 s2");
+  REQUIRE(inter_out.has_value());
+  const auto &inter_values = std::get<ListObject>(*inter_out).values;
+  REQUIRE(inter_values.size() == 2);
+  REQUIRE(inter_values[0].to_string() == "b");
+  REQUIRE(inter_values[1].to_string() == "c");
+
+  auto diff_out = run("SDIFF s2 s1");
+  REQUIRE(diff_out.has_value());
+  const auto &diff_values = std::get<ListObject>(*diff_out).values;
+  REQUIRE(diff_values.size() == 1);
+  REQUIRE(diff_values[0].to_string() == "d");
+
+  auto inter_card = run("SINTERCARD 2 s1 s2");
+  REQUIRE(inter_card.has_value());
+  REQUIRE(std::get<StringObject>(*inter_card).as_int().value() == 2);
+
+  auto inter_card_limited = run("SINTERCARD 2 s1 s2 LIMIT 1");
+  REQUIRE(inter_card_limited.has_value());
+  REQUIRE(std::get<StringObject>(*inter_card_limited).as_int().value() == 1);
+
+  auto stored_union = run("SUNIONSTORE su s1 s2");
+  REQUIRE(stored_union.has_value());
+  REQUIRE(std::get<StringObject>(*stored_union).as_int().value() == 4);
+
+  auto stored_inter = run("SINTERSTORE si s1 s2");
+  REQUIRE(stored_inter.has_value());
+  REQUIRE(std::get<StringObject>(*stored_inter).as_int().value() == 2);
+
+  auto stored_diff = run("SDIFFSTORE sd s1 s2");
+  REQUIRE(stored_diff.has_value());
+  REQUIRE(std::get<StringObject>(*stored_diff).as_int().value() == 1);
+}

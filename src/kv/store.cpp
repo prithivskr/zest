@@ -1826,6 +1826,182 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     erase_if_set_empty(source->to_string());
     return StoreValue{StringObject::from(1)};
   }
+  case CommandType::SUnion:
+  case CommandType::SUnionStore:
+  case CommandType::SInter:
+  case CommandType::SInterStore:
+  case CommandType::SDiff:
+  case CommandType::SDiffStore: {
+    const bool store_result = command.type == CommandType::SUnionStore ||
+                              command.type == CommandType::SInterStore ||
+                              command.type == CommandType::SDiffStore;
+    const bool is_union =
+        command.type == CommandType::SUnion ||
+        command.type == CommandType::SUnionStore;
+    const bool is_inter =
+        command.type == CommandType::SInter ||
+        command.type == CommandType::SInterStore;
+
+    std::string destination;
+    std::size_t idx = 0;
+    if (store_result) {
+      const auto *dst = get_identifier_arg(0);
+      if (!dst) {
+        return std::nullopt;
+      }
+      destination = dst->to_string();
+      idx = 1;
+    }
+
+    std::vector<std::string> keys;
+    keys.reserve(command.arguments.size() - idx);
+    for (std::size_t i = idx; i < command.arguments.size(); ++i) {
+      const auto *k = get_identifier_arg(i);
+      if (!k) {
+        return std::nullopt;
+      }
+      keys.push_back(k->to_string());
+    }
+    if (keys.empty()) {
+      return std::nullopt;
+    }
+
+    SetObject result;
+    if (is_union) {
+      for (const auto &key_name : keys) {
+        const auto *set_obj = get_set_const(key_name);
+        if (!set_obj) {
+          continue;
+        }
+        result.values.insert(set_obj->values.begin(), set_obj->values.end());
+      }
+    } else if (is_inter) {
+      const auto *first = get_set_const(keys.front());
+      if (first) {
+        result.values = first->values;
+        for (std::size_t i = 1; i < keys.size(); ++i) {
+          const auto *next = get_set_const(keys[i]);
+          if (!next) {
+            result.values.clear();
+            break;
+          }
+          for (auto it = result.values.begin(); it != result.values.end();) {
+            if (next->values.find(*it) == next->values.end()) {
+              it = result.values.erase(it);
+            } else {
+              ++it;
+            }
+          }
+          if (result.values.empty()) {
+            break;
+          }
+        }
+      }
+    } else {
+      const auto *first = get_set_const(keys.front());
+      if (first) {
+        result.values = first->values;
+        for (std::size_t i = 1; i < keys.size(); ++i) {
+          const auto *next = get_set_const(keys[i]);
+          if (!next) {
+            continue;
+          }
+          for (const auto &member : next->values) {
+            result.values.erase(member);
+          }
+          if (result.values.empty()) {
+            break;
+          }
+        }
+      }
+    }
+
+    if (store_result) {
+      const int64_t result_size = static_cast<int64_t>(result.values.size());
+      if (result.values.empty()) {
+        values_.erase(destination);
+      } else {
+        apply_set(destination, StoreValue{std::move(result)});
+      }
+      return StoreValue{StringObject::from(result_size)};
+    }
+
+    return StoreValue{list_from_members(collect_members(result), true)};
+  }
+  case CommandType::SInterCard: {
+    if (command.arguments.size() < 2) {
+      return std::nullopt;
+    }
+
+    auto numkeys_text = get_text_arg(0);
+    if (!numkeys_text) {
+      return std::nullopt;
+    }
+    auto numkeys = parse_size_token(*numkeys_text);
+    if (!numkeys || *numkeys == 0) {
+      return std::nullopt;
+    }
+
+    if (command.arguments.size() < 1 + *numkeys) {
+      return std::nullopt;
+    }
+
+    std::vector<std::string> keys;
+    keys.reserve(*numkeys);
+    std::size_t idx = 1;
+    for (std::size_t i = 0; i < *numkeys; ++i) {
+      auto key_name = get_text_arg(idx++);
+      if (!key_name) {
+        return std::nullopt;
+      }
+      keys.push_back(*key_name);
+    }
+
+    std::size_t limit = std::numeric_limits<std::size_t>::max();
+    if (idx < command.arguments.size()) {
+      auto keyword = get_text_arg(idx++);
+      auto limit_text =
+          idx < command.arguments.size() ? get_text_arg(idx++) : std::nullopt;
+      if (!keyword || !limit_text || to_upper(*keyword) != "LIMIT") {
+        return std::nullopt;
+      }
+      auto parsed_limit = parse_size_token(*limit_text);
+      if (!parsed_limit) {
+        return std::nullopt;
+      }
+      if (*parsed_limit > 0) {
+        limit = *parsed_limit;
+      }
+    }
+    if (idx != command.arguments.size()) {
+      return std::nullopt;
+    }
+
+    const auto *first = get_set_const(keys.front());
+    if (!first || first->values.empty()) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    std::size_t count = 0;
+    for (const auto &member : first->values) {
+      bool present = true;
+      for (std::size_t i = 1; i < keys.size(); ++i) {
+        const auto *next = get_set_const(keys[i]);
+        if (!next || next->values.find(member) == next->values.end()) {
+          present = false;
+          break;
+        }
+      }
+      if (present) {
+        ++count;
+        if (count >= limit) {
+          break;
+        }
+      }
+    }
+
+    return StoreValue{StringObject::from(static_cast<int64_t>(count))};
+  }
   case CommandType::Replay:
     return std::nullopt;
   case CommandType::Unknown:
