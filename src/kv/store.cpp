@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <limits>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -230,6 +231,33 @@ std::optional<AggregateMode> parse_aggregate_mode(std::string_view token) {
   return std::nullopt;
 }
 
+std::mt19937 &random_engine() {
+  static std::mt19937 engine(static_cast<std::mt19937::result_type>(
+      std::random_device{}()));
+  return engine;
+}
+
+std::vector<std::string> collect_members(const SetObject &set_obj) {
+  std::vector<std::string> out;
+  out.reserve(set_obj.values.size());
+  for (const auto &member : set_obj.values) {
+    out.push_back(member);
+  }
+  return out;
+}
+
+ListObject list_from_members(std::vector<std::string> members, bool sort) {
+  if (sort) {
+    std::sort(members.begin(), members.end());
+  }
+
+  ListObject out;
+  for (const auto &member : members) {
+    out.values.push_back(StringObject::from(member));
+  }
+  return out;
+}
+
 } // namespace
 
 bool Store::apply_set(std::string_view key, Value value) {
@@ -410,6 +438,45 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     auto *zset = std::get_if<SortedSetObject>(&it->second);
     if (zset && zset->values.cardinality() == 0) {
+      values_.erase(it);
+    }
+  };
+  auto get_or_create_set = [&](std::string_view key) -> SetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      auto [inserted_it, _] =
+          values_.emplace(std::string(key), StoreValue{SetObject{}});
+      return std::get_if<SetObject>(&inserted_it->second);
+    }
+
+    auto *set_obj = std::get_if<SetObject>(&it->second);
+    if (!set_obj) {
+      it->second = StoreValue{SetObject{}};
+      set_obj = std::get_if<SetObject>(&it->second);
+    }
+    return set_obj;
+  };
+  auto get_set = [&](std::string_view key) -> SetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<SetObject>(&it->second);
+  };
+  auto get_set_const = [&](std::string_view key) -> const SetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<SetObject>(&it->second);
+  };
+  auto erase_if_set_empty = [&](std::string_view key) {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return;
+    }
+    auto *set_obj = std::get_if<SetObject>(&it->second);
+    if (set_obj && set_obj->values.empty()) {
       values_.erase(it);
     }
   };
@@ -1528,6 +1595,236 @@ std::optional<Store::Value> Store::execute(const Command &command) {
 
     ListObject out = flatten_items(items, withscores);
     return StoreValue{std::move(out)};
+  }
+  case CommandType::SAdd: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *set_obj = get_or_create_set(key->to_string());
+    if (!set_obj) {
+      return std::nullopt;
+    }
+
+    int64_t added = 0;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      auto member = get_text_arg(i);
+      if (!member) {
+        return std::nullopt;
+      }
+      if (set_obj->values.emplace(*member).second) {
+        ++added;
+      }
+    }
+    return StoreValue{StringObject::from(added)};
+  }
+  case CommandType::SRem: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *set_obj = get_set(key->to_string());
+    if (!set_obj) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    int64_t removed = 0;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      auto member = get_text_arg(i);
+      if (!member) {
+        return std::nullopt;
+      }
+      removed += static_cast<int64_t>(set_obj->values.erase(*member));
+    }
+    erase_if_set_empty(key->to_string());
+    return StoreValue{StringObject::from(removed)};
+  }
+  case CommandType::SPop: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const bool has_count = command.arguments.size() > 1;
+    auto *set_obj = get_set(key->to_string());
+
+    if (!has_count) {
+      if (!set_obj || set_obj->values.empty()) {
+        return std::nullopt;
+      }
+
+      auto members = collect_members(*set_obj);
+      std::uniform_int_distribution<std::size_t> dist(0, members.size() - 1);
+      const std::string picked = members[dist(random_engine())];
+      set_obj->values.erase(picked);
+      erase_if_set_empty(key->to_string());
+      return StoreValue{StringObject::from(picked)};
+    }
+
+    auto count_text = get_text_arg(1);
+    if (!count_text) {
+      return std::nullopt;
+    }
+    auto parsed_count = parse_int64_token(*count_text);
+    if (!parsed_count || *parsed_count < 0) {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    if (!set_obj || set_obj->values.empty() || *parsed_count == 0) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto members = collect_members(*set_obj);
+    std::shuffle(members.begin(), members.end(), random_engine());
+    const std::size_t take =
+        std::min<std::size_t>(static_cast<std::size_t>(*parsed_count),
+                              members.size());
+
+    for (std::size_t i = 0; i < take; ++i) {
+      out.values.push_back(StringObject::from(members[i]));
+      set_obj->values.erase(members[i]);
+    }
+    erase_if_set_empty(key->to_string());
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::SIsMember: {
+    const auto *key = get_identifier_arg(0);
+    auto member = get_text_arg(1);
+    if (!key || !member) {
+      return std::nullopt;
+    }
+
+    const auto *set_obj = get_set_const(key->to_string());
+    const bool exists =
+        set_obj && set_obj->values.find(*member) != set_obj->values.end();
+    return StoreValue{StringObject::from(exists ? 1 : 0)};
+  }
+  case CommandType::SMIsMember: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    const auto *set_obj = get_set_const(key->to_string());
+
+    ListObject out;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      auto member = get_text_arg(i);
+      if (!member) {
+        return std::nullopt;
+      }
+      const bool exists =
+          set_obj && set_obj->values.find(*member) != set_obj->values.end();
+      out.values.push_back(StringObject::from(exists ? 1 : 0));
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::SMembers: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *set_obj = get_set_const(key->to_string());
+    if (!set_obj) {
+      return StoreValue{ListObject{}};
+    }
+    return StoreValue{list_from_members(collect_members(*set_obj), true)};
+  }
+  case CommandType::SCard: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *set_obj = get_set_const(key->to_string());
+    const int64_t size =
+        set_obj ? static_cast<int64_t>(set_obj->values.size()) : int64_t{0};
+    return StoreValue{StringObject::from(size)};
+  }
+  case CommandType::SRandMember: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+    const auto *set_obj = get_set_const(key->to_string());
+
+    const bool has_count = command.arguments.size() > 1;
+    if (!has_count) {
+      if (!set_obj || set_obj->values.empty()) {
+        return std::nullopt;
+      }
+      auto members = collect_members(*set_obj);
+      std::uniform_int_distribution<std::size_t> dist(0, members.size() - 1);
+      return StoreValue{StringObject::from(members[dist(random_engine())])};
+    }
+
+    auto count_text = get_text_arg(1);
+    if (!count_text) {
+      return std::nullopt;
+    }
+    auto parsed_count = parse_int64_token(*count_text);
+    if (!parsed_count) {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    if (!set_obj || set_obj->values.empty() || *parsed_count == 0) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto members = collect_members(*set_obj);
+    if (*parsed_count > 0) {
+      std::shuffle(members.begin(), members.end(), random_engine());
+      const std::size_t take =
+          std::min<std::size_t>(static_cast<std::size_t>(*parsed_count),
+                                members.size());
+      for (std::size_t i = 0; i < take; ++i) {
+        out.values.push_back(StringObject::from(members[i]));
+      }
+    } else {
+      const std::size_t take = static_cast<std::size_t>(-*parsed_count);
+      std::uniform_int_distribution<std::size_t> dist(0, members.size() - 1);
+      for (std::size_t i = 0; i < take; ++i) {
+        out.values.push_back(StringObject::from(members[dist(random_engine())]));
+      }
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::SMove: {
+    const auto *source = get_identifier_arg(0);
+    const auto *destination = get_identifier_arg(1);
+    auto member = get_text_arg(2);
+    if (!source || !destination || !member) {
+      return std::nullopt;
+    }
+
+    if (source->to_string() == destination->to_string()) {
+      const auto *set_obj = get_set_const(source->to_string());
+      const bool exists =
+          set_obj && set_obj->values.find(*member) != set_obj->values.end();
+      return StoreValue{StringObject::from(exists ? 1 : 0)};
+    }
+
+    auto *source_set = get_set(source->to_string());
+    if (!source_set) {
+      return StoreValue{StringObject::from(0)};
+    }
+    auto it = source_set->values.find(*member);
+    if (it == source_set->values.end()) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    source_set->values.erase(it);
+    auto *dest_set = get_or_create_set(destination->to_string());
+    if (!dest_set) {
+      return std::nullopt;
+    }
+    dest_set->values.insert(*member);
+    erase_if_set_empty(source->to_string());
+    return StoreValue{StringObject::from(1)};
   }
   case CommandType::Replay:
     return std::nullopt;

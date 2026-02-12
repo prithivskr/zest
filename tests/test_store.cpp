@@ -334,3 +334,89 @@ TEST_CASE("Store executes sorted set set-ops and store variants") {
   REQUIRE(out_card.has_value());
   REQUIRE(std::get<StringObject>(*out_card).as_int().value() == 3);
 }
+
+TEST_CASE("Store executes regular set core commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto added = run("SADD team alice bob alice");
+  REQUIRE(added.has_value());
+  REQUIRE(std::get<StringObject>(*added).as_int().value() == 2);
+
+  auto is_member = run("SISMEMBER team alice");
+  REQUIRE(is_member.has_value());
+  REQUIRE(std::get<StringObject>(*is_member).as_int().value() == 1);
+
+  auto multi = run("SMISMEMBER team alice carol bob");
+  REQUIRE(multi.has_value());
+  const auto &multi_values = std::get<ListObject>(*multi).values;
+  REQUIRE(multi_values.size() == 3);
+  REQUIRE(multi_values[0].as_int().value() == 1);
+  REQUIRE(multi_values[1].as_int().value() == 0);
+  REQUIRE(multi_values[2].as_int().value() == 1);
+
+  auto card = run("SCARD team");
+  REQUIRE(card.has_value());
+  REQUIRE(std::get<StringObject>(*card).as_int().value() == 2);
+
+  auto removed = run("SREM team bob nobody");
+  REQUIRE(removed.has_value());
+  REQUIRE(std::get<StringObject>(*removed).as_int().value() == 1);
+
+  auto members = run("SMEMBERS team");
+  REQUIRE(members.has_value());
+  const auto &member_values = std::get<ListObject>(*members).values;
+  REQUIRE(member_values.size() == 1);
+  REQUIRE(member_values[0].to_string() == "alice");
+
+  auto pop_one = run("SPOP team");
+  REQUIRE(pop_one.has_value());
+  REQUIRE(std::get<StringObject>(*pop_one).to_string() == "alice");
+
+  auto pop_empty = run("SPOP team");
+  REQUIRE_FALSE(pop_empty.has_value());
+}
+
+TEST_CASE("Store executes regular set random and move commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  REQUIRE(run("SADD bag a b").has_value());
+
+  auto rand_distinct = run("SRANDMEMBER bag 5");
+  REQUIRE(rand_distinct.has_value());
+  const auto &distinct_values = std::get<ListObject>(*rand_distinct).values;
+  REQUIRE(distinct_values.size() == 2);
+
+  auto rand_repeat = run("SRANDMEMBER bag -5");
+  REQUIRE(rand_repeat.has_value());
+  const auto &repeat_values = std::get<ListObject>(*rand_repeat).values;
+  REQUIRE(repeat_values.size() == 5);
+  for (const auto &v : repeat_values) {
+    REQUIRE((v.to_string() == "a" || v.to_string() == "b"));
+  }
+
+  auto moved = run("SMOVE bag out a");
+  REQUIRE(moved.has_value());
+  REQUIRE(std::get<StringObject>(*moved).as_int().value() == 1);
+
+  auto moved_missing = run("SMOVE bag out a");
+  REQUIRE(moved_missing.has_value());
+  REQUIRE(std::get<StringObject>(*moved_missing).as_int().value() == 0);
+}
