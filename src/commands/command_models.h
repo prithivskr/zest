@@ -49,7 +49,23 @@ enum class CommandType {
   ZDiffStore,
   ZUnion,
   ZInter,
-  ZDiff
+  ZDiff,
+  SAdd,
+  SRem,
+  SPop,
+  SIsMember,
+  SMIsMember,
+  SMembers,
+  SCard,
+  SRandMember,
+  SMove,
+  SUnion,
+  SUnionStore,
+  SInter,
+  SInterStore,
+  SInterCard,
+  SDiff,
+  SDiffStore
 };
 
 enum class ArgumentType { StringObject, Identifier, Token };

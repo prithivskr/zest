@@ -173,6 +173,29 @@ TEST_CASE("Parser handles sorted set command argument shapes") {
           CommandType::ZUnionStore);
 }
 
+TEST_CASE("Parser handles regular set command argument shapes") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+
+  auto sadd = parser.parse("SADD users alice bob");
+  REQUIRE(std::holds_alternative<ParsedCommand>(sadd));
+  const auto &sadd_cmd = std::get<ParsedCommand>(sadd);
+  REQUIRE(sadd_cmd.type == CommandType::SAdd);
+  REQUIRE(sadd_cmd.mutating);
+  REQUIRE(sadd_cmd.arguments.size() == 3);
+  REQUIRE(std::holds_alternative<TokenObject>(sadd_cmd.arguments[1].value));
+
+  auto sintercard = parser.parse("SINTERCARD 2 users admins LIMIT 1");
+  REQUIRE(std::holds_alternative<ParsedCommand>(sintercard));
+  REQUIRE(std::get<ParsedCommand>(sintercard).type == CommandType::SInterCard);
+
+  auto sunionstore = parser.parse("SUNIONSTORE out users admins");
+  REQUIRE(std::holds_alternative<ParsedCommand>(sunionstore));
+  REQUIRE(std::get<ParsedCommand>(sunionstore).type ==
+          CommandType::SUnionStore);
+}
+
 TEST_CASE("Parser returns meaningful errors") {
   CommandRegistry registry;
   REQUIRE(

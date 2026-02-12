@@ -2,11 +2,14 @@
 
 #include "types/sorted_set.h"
 
+#include "common/transparent_string.h"
+
 #include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <variant>
 
 struct StringObject {
@@ -38,4 +41,13 @@ struct SortedSetObject {
 
 bool operator==(const SortedSetObject &lhs, const SortedSetObject &rhs);
 
-using StoreValue = std::variant<StringObject, ListObject, SortedSetObject>;
+struct SetObject {
+  std::unordered_set<std::string, zest::TransparentStringHash,
+                     zest::TransparentStringEqual>
+      values;
+};
+
+bool operator==(const SetObject &lhs, const SetObject &rhs);
+
+using StoreValue =
+    std::variant<StringObject, ListObject, SortedSetObject, SetObject>;

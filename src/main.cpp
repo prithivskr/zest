@@ -5,10 +5,12 @@
 
 #include <iomanip>
 #include <iostream>
+#include <algorithm>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 std::string quote_string(std::string_view s) {
   std::ostringstream out;
@@ -45,6 +47,22 @@ std::optional<std::string> render_value(const StoreValue &value, bool quote) {
           << "]";
     }
     out << "]";
+    return out.str();
+  }
+  if (const auto *set_obj = std::get_if<SetObject>(&value)) {
+    std::vector<std::string> members(set_obj->values.begin(),
+                                     set_obj->values.end());
+    std::sort(members.begin(), members.end());
+
+    std::ostringstream out;
+    out << "{";
+    for (std::size_t i = 0; i < members.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(members[i]);
+    }
+    out << "}";
     return out.str();
   }
   return std::nullopt;
@@ -183,7 +201,23 @@ int main() {
     case CommandType::ZDiffStore:
     case CommandType::ZUnion:
     case CommandType::ZInter:
-    case CommandType::ZDiff: {
+    case CommandType::ZDiff:
+    case CommandType::SAdd:
+    case CommandType::SRem:
+    case CommandType::SPop:
+    case CommandType::SIsMember:
+    case CommandType::SMIsMember:
+    case CommandType::SMembers:
+    case CommandType::SCard:
+    case CommandType::SRandMember:
+    case CommandType::SMove:
+    case CommandType::SUnion:
+    case CommandType::SUnionStore:
+    case CommandType::SInter:
+    case CommandType::SInterStore:
+    case CommandType::SInterCard:
+    case CommandType::SDiff:
+    case CommandType::SDiffStore: {
       if (!exec_result) {
         std::cout << "(nil)\n";
         break;
