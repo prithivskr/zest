@@ -113,19 +113,19 @@ TEST_CASE("Store executes Redis-like list commands") {
     return store.execute(std::get<ParsedCommand>(parsed));
   };
 
-  auto len1 = run("RPUSH fruits \"apple\"");
+  auto len1 = run("RPUSH fruits apple");
   REQUIRE(len1.has_value());
   REQUIRE(std::get<StringObject>(*len1).as_int().value() == 1);
 
-  auto len2 = run("RPUSH fruits \"banana\"");
+  auto len2 = run("RPUSH fruits banana");
   REQUIRE(len2.has_value());
   REQUIRE(std::get<StringObject>(*len2).as_int().value() == 2);
 
-  auto len3 = run("LPUSH fruits \"mango\"");
+  auto len3 = run("LPUSH fruits mango");
   REQUIRE(len3.has_value());
   REQUIRE(std::get<StringObject>(*len3).as_int().value() == 3);
 
-  auto all = run("LRANGE fruits \"0\" \"-1\"");
+  auto all = run("LRANGE fruits 0 -1");
   REQUIRE(all.has_value());
   const auto &values = std::get<ListObject>(*all).values;
   REQUIRE(values.size() == 3);
@@ -137,18 +137,19 @@ TEST_CASE("Store executes Redis-like list commands") {
   REQUIRE(popped.has_value());
   REQUIRE(std::get<StringObject>(*popped).to_string() == "mango");
 
-  auto removed = run("LREM fruits \"0\" \"apple\"");
+  auto removed = run("LREM fruits 0 apple");
   REQUIRE(removed.has_value());
   REQUIRE(std::get<StringObject>(*removed).as_int().value() == 1);
 
-  auto last = run("LRANGE fruits \"0\" \"-1\"");
+  auto last = run("LRANGE fruits 0 -1");
   REQUIRE(last.has_value());
   const auto &remaining = std::get<ListObject>(*last).values;
   REQUIRE(remaining.size() == 1);
   REQUIRE(remaining[0].to_string() == "banana");
 }
 
-TEST_CASE("List commands support index math, trimming, and empty-key behavior") {
+TEST_CASE(
+    "List commands support index math, trimming, and empty-key behavior") {
   CommandRegistry registry;
   REQUIRE(register_builtin_commands(registry));
   CommandParser parser(registry);
@@ -167,35 +168,169 @@ TEST_CASE("List commands support index math, trimming, and empty-key behavior") 
   auto missing_pop = run("RPOP absent");
   REQUIRE_FALSE(missing_pop.has_value());
 
-  auto missing_range = run("LRANGE absent \"0\" \"-1\"");
+  auto missing_range = run("LRANGE absent 0 -1");
   REQUIRE(missing_range.has_value());
   REQUIRE(std::get<ListObject>(*missing_range).values.empty());
 
-  auto pushed = run("RPUSH nums \"a\" \"b\" \"c\"");
+  auto pushed = run("RPUSH nums a b c");
   REQUIRE(pushed.has_value());
   REQUIRE(std::get<StringObject>(*pushed).as_int().value() == 3);
 
-  auto tail = run("LINDEX nums \"-1\"");
+  auto tail = run("LINDEX nums -1");
   REQUIRE(tail.has_value());
   REQUIRE(std::get<StringObject>(*tail).to_string() == "c");
 
-  auto set_ok = run("LSET nums \"1\" \"x\"");
+  auto set_ok = run("LSET nums 1 x");
   REQUIRE(set_ok.has_value());
   REQUIRE(std::get<StringObject>(*set_ok).to_string() == "x");
 
-  auto set_bad = run("LSET nums \"99\" \"oops\"");
+  auto set_bad = run("LSET nums 99 oops");
   REQUIRE_FALSE(set_bad.has_value());
 
-  auto trim = run("LTRIM nums \"1\" \"-1\"");
+  auto trim = run("LTRIM nums 1 -1");
   REQUIRE_FALSE(trim.has_value());
 
-  auto ranged = run("LRANGE nums \"0\" \"-1\"");
+  auto ranged = run("LRANGE nums 0 -1");
   REQUIRE(ranged.has_value());
   const auto &trimmed = std::get<ListObject>(*ranged).values;
   REQUIRE(trimmed.size() == 2);
   REQUIRE(trimmed[0].to_string() == "x");
   REQUIRE(trimmed[1].to_string() == "c");
 
-  auto out_of_range = run("LINDEX nums \"5\"");
+  auto out_of_range = run("LINDEX nums 5");
   REQUIRE_FALSE(out_of_range.has_value());
+}
+
+TEST_CASE("Store executes sorted set core commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto added = run("ZADD board 1 alice 2 bob");
+  REQUIRE(added.has_value());
+  REQUIRE(std::get<StringObject>(*added).as_int().value() == 2);
+
+  auto score = run("ZSCORE board alice");
+  REQUIRE(score.has_value());
+  REQUIRE(std::get<StringObject>(*score).to_string() == "1");
+
+  auto incr = run("ZINCRBY board 3 alice");
+  REQUIRE(incr.has_value());
+  REQUIRE(std::get<StringObject>(*incr).to_string() == "4");
+
+  auto rank = run("ZRANK board alice");
+  REQUIRE(rank.has_value());
+  REQUIRE(std::get<StringObject>(*rank).as_int().value() == 1);
+
+  auto revrank_withscore = run("ZREVRANK board alice WITHSCORE");
+  REQUIRE(revrank_withscore.has_value());
+  const auto &rr = std::get<ListObject>(*revrank_withscore).values;
+  REQUIRE(rr.size() == 2);
+  REQUIRE(rr[0].as_int().value() == 0);
+  REQUIRE(rr[1].to_string() == "4");
+
+  auto removed = run("ZREM board bob nobody");
+  REQUIRE(removed.has_value());
+  REQUIRE(std::get<StringObject>(*removed).as_int().value() == 1);
+
+  auto card = run("ZCARD board");
+  REQUIRE(card.has_value());
+  REQUIRE(std::get<StringObject>(*card).as_int().value() == 1);
+}
+
+TEST_CASE("Store executes sorted set range and removal commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  REQUIRE(run("ZADD zs 1 a 2 b 3 c 4 d").has_value());
+
+  auto by_rank = run("ZRANGE zs 1 2 WITHSCORES");
+  REQUIRE(by_rank.has_value());
+  const auto &rank_values = std::get<ListObject>(*by_rank).values;
+  REQUIRE(rank_values.size() == 4);
+  REQUIRE(rank_values[0].to_string() == "b");
+  REQUIRE(rank_values[1].to_string() == "2");
+  REQUIRE(rank_values[2].to_string() == "c");
+  REQUIRE(rank_values[3].to_string() == "3");
+
+  auto by_score = run("ZRANGEBYSCORE zs (1 +inf LIMIT 1 2");
+  REQUIRE(by_score.has_value());
+  const auto &score_values = std::get<ListObject>(*by_score).values;
+  REQUIRE(score_values.size() == 2);
+  REQUIRE(score_values[0].to_string() == "c");
+  REQUIRE(score_values[1].to_string() == "d");
+
+  auto count = run("ZCOUNT zs 2 3");
+  REQUIRE(count.has_value());
+  REQUIRE(std::get<StringObject>(*count).as_int().value() == 2);
+
+  auto rem_score = run("ZREMRANGEBYSCORE zs 3 +inf");
+  REQUIRE(rem_score.has_value());
+  REQUIRE(std::get<StringObject>(*rem_score).as_int().value() == 2);
+
+  auto rem_rank = run("ZREMRANGEBYRANK zs 0 0");
+  REQUIRE(rem_rank.has_value());
+  REQUIRE(std::get<StringObject>(*rem_rank).as_int().value() == 1);
+
+  auto popmax = run("ZPOPMAX zs");
+  REQUIRE(popmax.has_value());
+  const auto &popped = std::get<ListObject>(*popmax).values;
+  REQUIRE(popped.size() == 2);
+  REQUIRE(popped[0].to_string() == "b");
+  REQUIRE(popped[1].to_string() == "2");
+}
+
+TEST_CASE("Store executes sorted set set-ops and store variants") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  REQUIRE(run("ZADD z1 1 a 2 b").has_value());
+  REQUIRE(run("ZADD z2 10 b 20 c").has_value());
+
+  auto union_out = run("ZUNION 2 z1 z2 WITHSCORES");
+  REQUIRE(union_out.has_value());
+  REQUIRE(std::get<ListObject>(*union_out).values.size() == 6);
+
+  auto inter_out = run("ZINTER 2 z1 z2 WITHSCORES");
+  REQUIRE(inter_out.has_value());
+  const auto &inter_values = std::get<ListObject>(*inter_out).values;
+  REQUIRE(inter_values.size() == 2);
+  REQUIRE(inter_values[0].to_string() == "b");
+
+  auto diff_out = run("ZDIFF 2 z1 z2");
+  REQUIRE(diff_out.has_value());
+  const auto &diff_values = std::get<ListObject>(*diff_out).values;
+  REQUIRE(diff_values.size() == 1);
+  REQUIRE(diff_values[0].to_string() == "a");
+
+  auto stored = run("ZUNIONSTORE out 2 z1 z2");
+  REQUIRE(stored.has_value());
+  REQUIRE(std::get<StringObject>(*stored).as_int().value() == 3);
+
+  auto out_card = run("ZCARD out");
+  REQUIRE(out_card.has_value());
+  REQUIRE(std::get<StringObject>(*out_card).as_int().value() == 3);
 }

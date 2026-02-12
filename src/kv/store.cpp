@@ -1,11 +1,19 @@
 #include "store.h"
 
+#include <algorithm>
+#include <cerrno>
+#include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <iomanip>
 #include <limits>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -60,11 +68,166 @@ normalize_range(std::size_t len, int64_t start, int64_t stop) {
                    static_cast<std::size_t>(normalized_stop)};
 }
 
-std::optional<int64_t> as_int(const StringObject *obj) {
-  if (!obj) {
+std::string to_upper(std::string_view input) {
+  std::string out(input);
+  for (char &c : out) {
+    if (c >= 'a' && c <= 'z') {
+      c = static_cast<char>('A' + (c - 'a'));
+    }
+  }
+  return out;
+}
+
+std::optional<int64_t> parse_int64_token(std::string_view token) {
+  int64_t out = 0;
+  auto [ptr, ec] =
+      std::from_chars(token.data(), token.data() + token.size(), out);
+  if (ec != std::errc{} || ptr != token.data() + token.size()) {
     return std::nullopt;
   }
-  return obj->as_int();
+  return out;
+}
+
+std::optional<std::size_t> parse_size_token(std::string_view token) {
+  auto value = parse_int64_token(token);
+  if (!value || *value < 0) {
+    return std::nullopt;
+  }
+  return static_cast<std::size_t>(*value);
+}
+
+std::optional<double> parse_double_token(std::string_view token) {
+  if (token.empty()) {
+    return std::nullopt;
+  }
+
+  std::string owned(token);
+  char *end = nullptr;
+  errno = 0;
+  const double value = std::strtod(owned.c_str(), &end);
+  if (errno == ERANGE || end != owned.c_str() + owned.size()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::string format_double(double value) {
+  if (std::isinf(value)) {
+    return value > 0 ? "inf" : "-inf";
+  }
+
+  std::ostringstream out;
+  out << std::setprecision(17) << value;
+  std::string text = out.str();
+
+  if (text.find('.') != std::string::npos) {
+    while (!text.empty() && text.back() == '0') {
+      text.pop_back();
+    }
+    if (!text.empty() && text.back() == '.') {
+      text.pop_back();
+    }
+  }
+
+  if (text == "-0") {
+    return "0";
+  }
+
+  return text;
+}
+
+struct ScoreBound {
+  double value = 0.0;
+  bool exclusive = false;
+};
+
+std::optional<ScoreBound> parse_score_bound(std::string_view token) {
+  if (token == "-inf") {
+    return ScoreBound{-std::numeric_limits<double>::infinity(), false};
+  }
+  if (token == "+inf" || token == "inf") {
+    return ScoreBound{std::numeric_limits<double>::infinity(), false};
+  }
+
+  bool exclusive = false;
+  if (!token.empty() && (token.front() == '(' || token.front() == '[')) {
+    exclusive = token.front() == '(';
+    token.remove_prefix(1);
+  }
+
+  auto value = parse_double_token(token);
+  if (!value) {
+    return std::nullopt;
+  }
+  return ScoreBound{*value, exclusive};
+}
+
+std::optional<std::pair<double, double>>
+parse_inclusive_score_range(std::string_view min_token,
+                            std::string_view max_token) {
+  auto min_bound = parse_score_bound(min_token);
+  auto max_bound = parse_score_bound(max_token);
+  if (!min_bound || !max_bound) {
+    return std::nullopt;
+  }
+
+  double min_value = min_bound->value;
+  double max_value = max_bound->value;
+
+  if (min_bound->exclusive && std::isfinite(min_value)) {
+    min_value =
+        std::nextafter(min_value, std::numeric_limits<double>::infinity());
+  }
+  if (max_bound->exclusive && std::isfinite(max_value)) {
+    max_value =
+        std::nextafter(max_value, -std::numeric_limits<double>::infinity());
+  }
+
+  if (min_value > max_value) {
+    return std::nullopt;
+  }
+
+  return std::pair{min_value, max_value};
+}
+
+ListObject flatten_items(const std::vector<SortedSet::Item> &items,
+                         bool with_scores) {
+  ListObject out;
+  for (const auto &it : items) {
+    out.values.push_back(StringObject::from(it.item));
+    if (with_scores) {
+      out.values.push_back(StringObject::from(format_double(it.score)));
+    }
+  }
+  return out;
+}
+
+enum class AggregateMode { Sum, Min, Max };
+
+double aggregate_scores(AggregateMode mode, double lhs, double rhs) {
+  switch (mode) {
+  case AggregateMode::Sum:
+    return lhs + rhs;
+  case AggregateMode::Min:
+    return std::min(lhs, rhs);
+  case AggregateMode::Max:
+    return std::max(lhs, rhs);
+  }
+  return lhs + rhs;
+}
+
+std::optional<AggregateMode> parse_aggregate_mode(std::string_view token) {
+  const auto upper = to_upper(token);
+  if (upper == "SUM") {
+    return AggregateMode::Sum;
+  }
+  if (upper == "MIN") {
+    return AggregateMode::Min;
+  }
+  if (upper == "MAX") {
+    return AggregateMode::Max;
+  }
+  return std::nullopt;
 }
 
 } // namespace
@@ -150,6 +313,26 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return std::get_if<IdentifierObject>(&command.arguments[idx].value);
   };
+  auto get_token_arg = [&](std::size_t idx) -> const TokenObject * {
+    if (idx >= command.arguments.size()) {
+      return nullptr;
+    }
+    return std::get_if<TokenObject>(&command.arguments[idx].value);
+  };
+  auto get_text_arg = [&](std::size_t idx) -> std::optional<std::string> {
+    if (idx >= command.arguments.size()) {
+      return std::nullopt;
+    }
+    if (const auto *token =
+            std::get_if<TokenObject>(&command.arguments[idx].value)) {
+      return token->to_string();
+    }
+    if (const auto *str =
+            std::get_if<StringObject>(&command.arguments[idx].value)) {
+      return str->to_string();
+    }
+    return std::nullopt;
+  };
   auto get_or_create_list = [&](std::string_view key) -> ListObject * {
     auto it = values_.find(key);
     if (it == values_.end()) {
@@ -190,16 +373,57 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       values_.erase(it);
     }
   };
+  auto get_or_create_zset = [&](std::string_view key) -> SortedSetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      auto [inserted_it, _] =
+          values_.emplace(std::string(key), StoreValue{SortedSetObject{}});
+      return std::get_if<SortedSetObject>(&inserted_it->second);
+    }
+
+    auto *zset = std::get_if<SortedSetObject>(&it->second);
+    if (!zset) {
+      it->second = StoreValue{SortedSetObject{}};
+      zset = std::get_if<SortedSetObject>(&it->second);
+    }
+
+    return zset;
+  };
+  auto get_zset = [&](std::string_view key) -> SortedSetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<SortedSetObject>(&it->second);
+  };
+  auto get_zset_const = [&](std::string_view key) -> const SortedSetObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<SortedSetObject>(&it->second);
+  };
+  auto erase_if_zset_empty = [&](std::string_view key) {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return;
+    }
+    auto *zset = std::get_if<SortedSetObject>(&it->second);
+    if (zset && zset->values.cardinality() == 0) {
+      values_.erase(it);
+    }
+  };
 
   switch (command.type) {
   case CommandType::Set: {
     const auto *key = get_identifier_arg(0);
-    const auto *value = get_string_arg(1);
-    if (!key || !value) {
+    auto value_text = get_text_arg(1);
+    if (!key || !value_text) {
       return std::nullopt;
     }
-    apply_set(key->to_string(), StoreValue{*value});
-    return StoreValue{*value};
+    const StringObject value = StringObject::from(*value_text);
+    apply_set(key->to_string(), StoreValue{value});
+    return StoreValue{value};
   }
   case CommandType::Get: {
     const auto *key = get_identifier_arg(0);
@@ -233,11 +457,11 @@ std::optional<Store::Value> Store::execute(const Command &command) {
   }
   case CommandType::IncrBy: {
     const auto *key = get_identifier_arg(0);
-    const auto *delta_obj = get_string_arg(1);
-    if (!key || !delta_obj) {
+    auto delta_token = get_text_arg(1);
+    if (!key || !delta_token) {
       return std::nullopt;
     }
-    auto delta = delta_obj->as_int();
+    auto delta = parse_int64_token(*delta_token);
     if (!delta) {
       return std::nullopt;
     }
@@ -259,11 +483,11 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
 
     for (std::size_t i = 1; i < command.arguments.size(); ++i) {
-      const auto *value = get_string_arg(i);
-      if (!value) {
+      auto value_text = get_text_arg(i);
+      if (!value_text) {
         return std::nullopt;
       }
-      list->values.push_front(*value);
+      list->values.push_front(StringObject::from(*value_text));
     }
 
     return StoreValue{
@@ -281,11 +505,11 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
 
     for (std::size_t i = 1; i < command.arguments.size(); ++i) {
-      const auto *value = get_string_arg(i);
-      if (!value) {
+      auto value_text = get_text_arg(i);
+      if (!value_text) {
         return std::nullopt;
       }
-      list->values.push_back(*value);
+      list->values.push_back(StringObject::from(*value_text));
     }
 
     return StoreValue{
@@ -334,8 +558,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
   }
   case CommandType::LIndex: {
     const auto *key = get_identifier_arg(0);
-    const auto *index_obj = get_string_arg(1);
-    if (!key || !index_obj) {
+    auto index_token = get_text_arg(1);
+    if (!key || !index_token) {
       return std::nullopt;
     }
 
@@ -344,7 +568,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return std::nullopt;
     }
 
-    auto index = as_int(index_obj);
+    auto index = parse_int64_token(*index_token);
     if (!index) {
       return std::nullopt;
     }
@@ -358,9 +582,9 @@ std::optional<Store::Value> Store::execute(const Command &command) {
   }
   case CommandType::LRange: {
     const auto *key = get_identifier_arg(0);
-    const auto *start_obj = get_string_arg(1);
-    const auto *stop_obj = get_string_arg(2);
-    if (!key || !start_obj || !stop_obj) {
+    auto start_token = get_text_arg(1);
+    auto stop_token = get_text_arg(2);
+    if (!key || !start_token || !stop_token) {
       return std::nullopt;
     }
 
@@ -370,8 +594,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return StoreValue{std::move(out)};
     }
 
-    auto start = as_int(start_obj);
-    auto stop = as_int(stop_obj);
+    auto start = parse_int64_token(*start_token);
+    auto stop = parse_int64_token(*stop_token);
     if (!start || !stop) {
       return std::nullopt;
     }
@@ -389,9 +613,9 @@ std::optional<Store::Value> Store::execute(const Command &command) {
   }
   case CommandType::LSet: {
     const auto *key = get_identifier_arg(0);
-    const auto *index_obj = get_string_arg(1);
-    const auto *value_obj = get_string_arg(2);
-    if (!key || !index_obj || !value_obj) {
+    auto index_token = get_text_arg(1);
+    auto value_text = get_text_arg(2);
+    if (!key || !index_token || !value_text) {
       return std::nullopt;
     }
 
@@ -400,7 +624,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return std::nullopt;
     }
 
-    auto index = as_int(index_obj);
+    auto index = parse_int64_token(*index_token);
     if (!index) {
       return std::nullopt;
     }
@@ -410,14 +634,15 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return std::nullopt;
     }
 
-    list->values[*normalized] = *value_obj;
-    return StoreValue{*value_obj};
+    StringObject value_obj = StringObject::from(*value_text);
+    list->values[*normalized] = value_obj;
+    return StoreValue{value_obj};
   }
   case CommandType::LRem: {
     const auto *key = get_identifier_arg(0);
-    const auto *count_obj = get_string_arg(1);
-    const auto *value_obj = get_string_arg(2);
-    if (!key || !count_obj || !value_obj) {
+    auto count_token = get_text_arg(1);
+    auto value_text = get_text_arg(2);
+    if (!key || !count_token || !value_text) {
       return std::nullopt;
     }
 
@@ -426,16 +651,17 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return StoreValue{StringObject::from(0)};
     }
 
-    auto count = as_int(count_obj);
+    auto count = parse_int64_token(*count_token);
     if (!count) {
       return std::nullopt;
     }
+    StringObject value_obj = StringObject::from(*value_text);
 
     std::vector<bool> remove_mask(list->values.size(), false);
     int64_t removed = 0;
     if (*count == 0) {
       for (std::size_t i = 0; i < list->values.size(); ++i) {
-        if (list->values[i] == *value_obj) {
+        if (list->values[i] == value_obj) {
           remove_mask[i] = true;
           ++removed;
         }
@@ -452,7 +678,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
 
       if (*count > 0) {
         for (std::size_t i = 0; i < list->values.size(); ++i) {
-          if (list->values[i] == *value_obj &&
+          if (list->values[i] == value_obj &&
               static_cast<uint64_t>(removed) < limit) {
             remove_mask[i] = true;
             ++removed;
@@ -461,7 +687,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       } else {
         for (std::size_t i = list->values.size(); i > 0; --i) {
           const std::size_t idx = i - 1;
-          if (list->values[idx] == *value_obj &&
+          if (list->values[idx] == value_obj &&
               static_cast<uint64_t>(removed) < limit) {
             remove_mask[idx] = true;
             ++removed;
@@ -485,9 +711,9 @@ std::optional<Store::Value> Store::execute(const Command &command) {
   }
   case CommandType::LTrim: {
     const auto *key = get_identifier_arg(0);
-    const auto *start_obj = get_string_arg(1);
-    const auto *stop_obj = get_string_arg(2);
-    if (!key || !start_obj || !stop_obj) {
+    auto start_token = get_text_arg(1);
+    auto stop_token = get_text_arg(2);
+    if (!key || !start_token || !stop_token) {
       return std::nullopt;
     }
 
@@ -496,8 +722,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       return std::nullopt;
     }
 
-    auto start = as_int(start_obj);
-    auto stop = as_int(stop_obj);
+    auto start = parse_int64_token(*start_token);
+    auto stop = parse_int64_token(*stop_token);
     if (!start || !stop) {
       return std::nullopt;
     }
@@ -515,6 +741,793 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     list->values = std::move(updated);
     erase_if_list_empty(key->to_string());
     return std::nullopt;
+  }
+  case CommandType::ZAdd: {
+    const auto *key = get_identifier_arg(0);
+    if (!key || command.arguments.size() < 3) {
+      return std::nullopt;
+    }
+
+    bool nx = false;
+    bool xx = false;
+    bool gt = false;
+    bool lt = false;
+    bool ch = false;
+    bool incr = false;
+    std::size_t i = 1;
+    for (; i < command.arguments.size(); ++i) {
+      const auto *arg = get_token_arg(i);
+      if (!arg) {
+        return std::nullopt;
+      }
+      const auto upper = to_upper(arg->to_string());
+      if (upper == "NX") {
+        nx = true;
+      } else if (upper == "XX") {
+        xx = true;
+      } else if (upper == "GT") {
+        gt = true;
+      } else if (upper == "LT") {
+        lt = true;
+      } else if (upper == "CH") {
+        ch = true;
+      } else if (upper == "INCR") {
+        incr = true;
+      } else {
+        break;
+      }
+    }
+
+    if ((nx && xx) || (gt && lt) || i >= command.arguments.size()) {
+      return std::nullopt;
+    }
+
+    const std::size_t remaining = command.arguments.size() - i;
+    if (remaining % 2 != 0) {
+      return std::nullopt;
+    }
+    if (incr && remaining != 2) {
+      return std::nullopt;
+    }
+
+    auto *zset = get_zset(key->to_string());
+    int64_t added_count = 0;
+    int64_t changed_count = 0;
+    std::optional<double> incr_result;
+
+    while (i < command.arguments.size()) {
+      const auto *score_token = get_token_arg(i++);
+      const auto *member_token = get_token_arg(i++);
+      if (!score_token || !member_token) {
+        return std::nullopt;
+      }
+
+      auto parsed_score = parse_double_token(score_token->to_string());
+      if (!parsed_score) {
+        return std::nullopt;
+      }
+
+      const std::string member = member_token->to_string();
+      std::optional<double> existing_score =
+          zset ? zset->values.score(member) : std::nullopt;
+
+      if (xx && !existing_score) {
+        continue;
+      }
+      if (nx && existing_score) {
+        continue;
+      }
+
+      double target_score = *parsed_score;
+      if (incr) {
+        target_score = existing_score.value_or(0.0) + *parsed_score;
+      }
+
+      if (existing_score) {
+        if (gt && target_score <= *existing_score) {
+          continue;
+        }
+        if (lt && target_score >= *existing_score) {
+          continue;
+        }
+      }
+
+      if (!zset) {
+        zset = get_or_create_zset(key->to_string());
+      }
+      if (!zset) {
+        return std::nullopt;
+      }
+
+      const bool added = zset->values.add(member, target_score);
+      if (added) {
+        ++added_count;
+        ++changed_count;
+      } else if (!existing_score || *existing_score != target_score) {
+        ++changed_count;
+      }
+
+      if (incr) {
+        incr_result = target_score;
+      }
+    }
+
+    if (incr) {
+      if (!incr_result) {
+        return std::nullopt;
+      }
+      return StoreValue{StringObject::from(format_double(*incr_result))};
+    }
+
+    const int64_t result = ch ? changed_count : added_count;
+    return StoreValue{StringObject::from(result)};
+  }
+  case CommandType::ZRem: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *zset = get_zset(key->to_string());
+    if (!zset) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    int64_t removed = 0;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      const auto *member = get_token_arg(i);
+      if (!member) {
+        return std::nullopt;
+      }
+      if (zset->values.remove(member->to_string())) {
+        ++removed;
+      }
+    }
+
+    erase_if_zset_empty(key->to_string());
+    return StoreValue{StringObject::from(removed)};
+  }
+  case CommandType::ZPopMin:
+  case CommandType::ZPopMax: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    std::size_t count = 1;
+    if (const auto *count_token = get_token_arg(1)) {
+      auto parsed_count = parse_size_token(count_token->to_string());
+      if (!parsed_count) {
+        return std::nullopt;
+      }
+      count = *parsed_count;
+    }
+
+    ListObject out;
+    if (count == 0) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto *zset = get_zset(key->to_string());
+    if (!zset) {
+      return StoreValue{std::move(out)};
+    }
+
+    const bool reverse = command.type == CommandType::ZPopMax;
+    const auto items = zset->values.range_by_rank(0, -1, 0, count, reverse);
+    for (const auto &it : items) {
+      out.values.push_back(StringObject::from(it.item));
+      out.values.push_back(StringObject::from(format_double(it.score)));
+      zset->values.remove(it.item);
+    }
+    erase_if_zset_empty(key->to_string());
+
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::ZMPop: {
+    if (command.arguments.size() < 3) {
+      return std::nullopt;
+    }
+
+    const auto *numkeys_token = get_token_arg(0);
+    if (!numkeys_token) {
+      return std::nullopt;
+    }
+    auto numkeys = parse_size_token(numkeys_token->to_string());
+    if (!numkeys || *numkeys == 0) {
+      return std::nullopt;
+    }
+    if (command.arguments.size() < 2 + *numkeys) {
+      return std::nullopt;
+    }
+
+    std::vector<std::string> keys;
+    keys.reserve(*numkeys);
+    std::size_t idx = 1;
+    for (std::size_t i = 0; i < *numkeys; ++i) {
+      const auto *key_token = get_token_arg(idx++);
+      if (!key_token) {
+        return std::nullopt;
+      }
+      keys.push_back(key_token->to_string());
+    }
+
+    const auto *mode_token = get_token_arg(idx++);
+    if (!mode_token) {
+      return std::nullopt;
+    }
+    const auto mode_upper = to_upper(mode_token->to_string());
+    bool reverse = false;
+    if (mode_upper == "MIN") {
+      reverse = false;
+    } else if (mode_upper == "MAX") {
+      reverse = true;
+    } else {
+      return std::nullopt;
+    }
+
+    std::size_t count = 1;
+    if (idx < command.arguments.size()) {
+      const auto *count_kw = get_token_arg(idx++);
+      const auto *count_token =
+          idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+      if (!count_kw || !count_token ||
+          to_upper(count_kw->to_string()) != "COUNT") {
+        return std::nullopt;
+      }
+      auto parsed_count = parse_size_token(count_token->to_string());
+      if (!parsed_count) {
+        return std::nullopt;
+      }
+      count = *parsed_count;
+    }
+    if (idx != command.arguments.size()) {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    if (count == 0) {
+      return StoreValue{std::move(out)};
+    }
+
+    for (const auto &key_name : keys) {
+      auto *zset = get_zset(key_name);
+      if (!zset || zset->values.cardinality() == 0) {
+        continue;
+      }
+
+      out.values.push_back(StringObject::from(key_name));
+      const auto items = zset->values.range_by_rank(0, -1, 0, count, reverse);
+      for (const auto &it : items) {
+        out.values.push_back(StringObject::from(it.item));
+        out.values.push_back(StringObject::from(format_double(it.score)));
+        zset->values.remove(it.item);
+      }
+      erase_if_zset_empty(key_name);
+      break;
+    }
+
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::ZIncrBy: {
+    const auto *key = get_identifier_arg(0);
+    const auto *delta_token = get_token_arg(1);
+    const auto *member = get_token_arg(2);
+    if (!key || !delta_token || !member) {
+      return std::nullopt;
+    }
+
+    auto delta = parse_double_token(delta_token->to_string());
+    if (!delta) {
+      return std::nullopt;
+    }
+
+    auto *zset = get_or_create_zset(key->to_string());
+    if (!zset) {
+      return std::nullopt;
+    }
+    const double updated = zset->values.increment(member->to_string(), *delta);
+    return StoreValue{StringObject::from(format_double(updated))};
+  }
+  case CommandType::ZScore: {
+    const auto *key = get_identifier_arg(0);
+    const auto *member = get_token_arg(1);
+    if (!key || !member) {
+      return std::nullopt;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    if (!zset) {
+      return std::nullopt;
+    }
+    auto score = zset->values.score(member->to_string());
+    if (!score) {
+      return std::nullopt;
+    }
+
+    return StoreValue{StringObject::from(format_double(*score))};
+  }
+  case CommandType::ZMScore: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    ListObject out;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      const auto *member = get_token_arg(i);
+      if (!member) {
+        return std::nullopt;
+      }
+
+      if (zset) {
+        auto score = zset->values.score(member->to_string());
+        if (score) {
+          out.values.push_back(StringObject::from(format_double(*score)));
+          continue;
+        }
+      }
+      out.values.push_back(StringObject::from("nil"));
+    }
+
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::ZRank:
+  case CommandType::ZRevRank: {
+    const auto *key = get_identifier_arg(0);
+    const auto *member = get_token_arg(1);
+    if (!key || !member) {
+      return std::nullopt;
+    }
+
+    bool withscore = false;
+    if (const auto *opt = get_token_arg(2)) {
+      if (to_upper(opt->to_string()) != "WITHSCORE") {
+        return std::nullopt;
+      }
+      withscore = true;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    if (!zset) {
+      return std::nullopt;
+    }
+
+    auto rank = zset->values.rank(member->to_string());
+    if (!rank) {
+      return std::nullopt;
+    }
+
+    std::size_t result_rank = *rank;
+    if (command.type == CommandType::ZRevRank) {
+      result_rank = zset->values.cardinality() - 1 - *rank;
+    }
+
+    if (!withscore) {
+      return StoreValue{StringObject::from(static_cast<int64_t>(result_rank))};
+    }
+
+    auto score = zset->values.score(member->to_string());
+    if (!score) {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    out.values.push_back(StringObject::from(static_cast<int64_t>(result_rank)));
+    out.values.push_back(StringObject::from(format_double(*score)));
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::ZRange:
+  case CommandType::ZRangeByScore:
+  case CommandType::ZRevRangeByScore:
+  case CommandType::ZRevRange: {
+    const auto *key = get_identifier_arg(0);
+    const auto *a = get_token_arg(1);
+    const auto *b = get_token_arg(2);
+    if (!key || !a || !b) {
+      return std::nullopt;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    ListObject out;
+    if (!zset) {
+      return StoreValue{std::move(out)};
+    }
+
+    bool byscore = command.type == CommandType::ZRangeByScore ||
+                   command.type == CommandType::ZRevRangeByScore;
+    bool reverse = command.type == CommandType::ZRevRange ||
+                   command.type == CommandType::ZRevRangeByScore;
+    bool withscores = false;
+    std::size_t offset = 0;
+    std::size_t count = std::numeric_limits<std::size_t>::max();
+
+    std::size_t opt_start = 3;
+    if (command.type == CommandType::ZRange) {
+      opt_start = 3;
+      std::size_t idx = opt_start;
+      while (idx < command.arguments.size()) {
+        const auto *opt = get_token_arg(idx++);
+        if (!opt) {
+          return std::nullopt;
+        }
+        const auto upper = to_upper(opt->to_string());
+        if (upper == "BYSCORE") {
+          byscore = true;
+        } else if (upper == "BYLEX") {
+          return std::nullopt;
+        } else if (upper == "REV") {
+          reverse = true;
+        } else if (upper == "WITHSCORES") {
+          withscores = true;
+        } else if (upper == "LIMIT") {
+          const auto *off =
+              idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+          const auto *cnt =
+              idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+          if (!off || !cnt) {
+            return std::nullopt;
+          }
+          auto parsed_offset = parse_size_token(off->to_string());
+          auto parsed_count = parse_size_token(cnt->to_string());
+          if (!parsed_offset || !parsed_count) {
+            return std::nullopt;
+          }
+          offset = *parsed_offset;
+          count = *parsed_count;
+        } else {
+          return std::nullopt;
+        }
+      }
+    } else {
+      std::size_t idx = opt_start;
+      while (idx < command.arguments.size()) {
+        const auto *opt = get_token_arg(idx++);
+        if (!opt) {
+          return std::nullopt;
+        }
+        const auto upper = to_upper(opt->to_string());
+        if (upper == "WITHSCORES") {
+          withscores = true;
+        } else if (upper == "LIMIT") {
+          const auto *off =
+              idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+          const auto *cnt =
+              idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+          if (!off || !cnt) {
+            return std::nullopt;
+          }
+          auto parsed_offset = parse_size_token(off->to_string());
+          auto parsed_count = parse_size_token(cnt->to_string());
+          if (!parsed_offset || !parsed_count) {
+            return std::nullopt;
+          }
+          offset = *parsed_offset;
+          count = *parsed_count;
+        } else {
+          return std::nullopt;
+        }
+      }
+    }
+
+    std::vector<SortedSet::Item> items;
+    if (byscore) {
+      std::string min_token = a->to_string();
+      std::string max_token = b->to_string();
+      if (reverse) {
+        std::swap(min_token, max_token);
+      }
+      auto range = parse_inclusive_score_range(min_token, max_token);
+      if (!range) {
+        return StoreValue{std::move(out)};
+      }
+      items = zset->values.range_by_score(*range, offset, count, reverse);
+    } else {
+      auto start = parse_int64_token(a->to_string());
+      auto stop = parse_int64_token(b->to_string());
+      if (!start || !stop) {
+        return std::nullopt;
+      }
+      items = zset->values.range_by_rank(*start, *stop, offset, count, reverse);
+    }
+
+    out = flatten_items(items, withscores);
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::ZCard: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    const int64_t card =
+        zset ? static_cast<int64_t>(zset->values.cardinality()) : int64_t{0};
+    return StoreValue{StringObject::from(card)};
+  }
+  case CommandType::ZCount: {
+    const auto *key = get_identifier_arg(0);
+    const auto *min_token = get_token_arg(1);
+    const auto *max_token = get_token_arg(2);
+    if (!key || !min_token || !max_token) {
+      return std::nullopt;
+    }
+
+    const auto *zset = get_zset_const(key->to_string());
+    if (!zset) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    auto range = parse_inclusive_score_range(min_token->to_string(),
+                                             max_token->to_string());
+    if (!range) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    return StoreValue{
+        StringObject::from(static_cast<int64_t>(zset->values.count(*range)))};
+  }
+  case CommandType::ZRemRangeByScore: {
+    const auto *key = get_identifier_arg(0);
+    const auto *min_token = get_token_arg(1);
+    const auto *max_token = get_token_arg(2);
+    if (!key || !min_token || !max_token) {
+      return std::nullopt;
+    }
+
+    auto *zset = get_zset(key->to_string());
+    if (!zset) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    auto range = parse_inclusive_score_range(min_token->to_string(),
+                                             max_token->to_string());
+    if (!range) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    const auto items = zset->values.range_by_score(*range);
+    int64_t removed = 0;
+    for (const auto &it : items) {
+      if (zset->values.remove(it.item)) {
+        ++removed;
+      }
+    }
+    erase_if_zset_empty(key->to_string());
+    return StoreValue{StringObject::from(removed)};
+  }
+  case CommandType::ZRemRangeByRank: {
+    const auto *key = get_identifier_arg(0);
+    const auto *start_token = get_token_arg(1);
+    const auto *stop_token = get_token_arg(2);
+    if (!key || !start_token || !stop_token) {
+      return std::nullopt;
+    }
+
+    auto *zset = get_zset(key->to_string());
+    if (!zset) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    auto start = parse_int64_token(start_token->to_string());
+    auto stop = parse_int64_token(stop_token->to_string());
+    if (!start || !stop) {
+      return std::nullopt;
+    }
+
+    const auto items = zset->values.range_by_rank(*start, *stop);
+    int64_t removed = 0;
+    for (const auto &it : items) {
+      if (zset->values.remove(it.item)) {
+        ++removed;
+      }
+    }
+    erase_if_zset_empty(key->to_string());
+    return StoreValue{StringObject::from(removed)};
+  }
+  case CommandType::ZUnionStore:
+  case CommandType::ZInterStore:
+  case CommandType::ZDiffStore:
+  case CommandType::ZUnion:
+  case CommandType::ZInter:
+  case CommandType::ZDiff: {
+    const bool store_result = command.type == CommandType::ZUnionStore ||
+                              command.type == CommandType::ZInterStore ||
+                              command.type == CommandType::ZDiffStore;
+    const bool is_union = command.type == CommandType::ZUnion ||
+                          command.type == CommandType::ZUnionStore;
+    const bool is_inter = command.type == CommandType::ZInter ||
+                          command.type == CommandType::ZInterStore;
+
+    std::string destination;
+    std::size_t idx = 0;
+    if (store_result) {
+      const auto *dst = get_identifier_arg(0);
+      if (!dst) {
+        return std::nullopt;
+      }
+      destination = dst->to_string();
+      idx = 1;
+    }
+
+    const auto *numkeys_token = get_token_arg(idx++);
+    if (!numkeys_token) {
+      return std::nullopt;
+    }
+    auto numkeys = parse_size_token(numkeys_token->to_string());
+    if (!numkeys || *numkeys == 0) {
+      return std::nullopt;
+    }
+
+    if (idx + *numkeys > command.arguments.size()) {
+      return std::nullopt;
+    }
+
+    std::vector<std::string> keys;
+    keys.reserve(*numkeys);
+    for (std::size_t i = 0; i < *numkeys; ++i) {
+      const auto *k = get_token_arg(idx++);
+      if (!k) {
+        return std::nullopt;
+      }
+      keys.push_back(k->to_string());
+    }
+
+    std::vector<double> weights(*numkeys, 1.0);
+    AggregateMode aggregate = AggregateMode::Sum;
+    bool withscores = false;
+
+    while (idx < command.arguments.size()) {
+      const auto *opt = get_token_arg(idx++);
+      if (!opt) {
+        return std::nullopt;
+      }
+
+      const auto upper = to_upper(opt->to_string());
+      if (upper == "WITHSCORES" && !store_result) {
+        withscores = true;
+      } else if (upper == "WEIGHTS" && !(!is_union && !is_inter)) {
+        if (idx + *numkeys > command.arguments.size()) {
+          return std::nullopt;
+        }
+        for (std::size_t i = 0; i < *numkeys; ++i) {
+          const auto *w = get_token_arg(idx++);
+          if (!w) {
+            return std::nullopt;
+          }
+          auto parsed_w = parse_double_token(w->to_string());
+          if (!parsed_w) {
+            return std::nullopt;
+          }
+          weights[i] = *parsed_w;
+        }
+      } else if (upper == "AGGREGATE" && !(!is_union && !is_inter)) {
+        const auto *mode =
+            idx < command.arguments.size() ? get_token_arg(idx++) : nullptr;
+        if (!mode) {
+          return std::nullopt;
+        }
+        auto parsed_mode = parse_aggregate_mode(mode->to_string());
+        if (!parsed_mode) {
+          return std::nullopt;
+        }
+        aggregate = *parsed_mode;
+      } else {
+        return std::nullopt;
+      }
+    }
+
+    std::unordered_map<std::string, double> result_scores;
+    if (is_union) {
+      for (std::size_t i = 0; i < keys.size(); ++i) {
+        const auto *zset = get_zset_const(keys[i]);
+        if (!zset) {
+          continue;
+        }
+
+        const auto items = zset->values.range_by_rank(0, -1);
+        for (const auto &it : items) {
+          const double weighted = it.score * weights[i];
+          auto existing = result_scores.find(it.item);
+          if (existing == result_scores.end()) {
+            result_scores.emplace(it.item, weighted);
+          } else {
+            existing->second =
+                aggregate_scores(aggregate, existing->second, weighted);
+          }
+        }
+      }
+    } else if (is_inter) {
+      const auto *first = keys.empty() ? nullptr : get_zset_const(keys.front());
+      if (first) {
+        const auto first_items = first->values.range_by_rank(0, -1);
+        for (const auto &it : first_items) {
+          result_scores.emplace(it.item, it.score * weights[0]);
+        }
+
+        for (std::size_t i = 1; i < keys.size(); ++i) {
+          const auto *next = get_zset_const(keys[i]);
+          if (!next) {
+            result_scores.clear();
+            break;
+          }
+
+          std::unordered_map<std::string, double> next_scores;
+          for (const auto &it : next->values.range_by_rank(0, -1)) {
+            next_scores.emplace(it.item, it.score * weights[i]);
+          }
+
+          std::vector<std::string> missing;
+          for (auto &kv : result_scores) {
+            auto found = next_scores.find(kv.first);
+            if (found == next_scores.end()) {
+              missing.push_back(kv.first);
+            } else {
+              kv.second = aggregate_scores(aggregate, kv.second, found->second);
+            }
+          }
+
+          for (const auto &member : missing) {
+            result_scores.erase(member);
+          }
+          if (result_scores.empty()) {
+            break;
+          }
+        }
+      }
+    } else {
+      const auto *first = keys.empty() ? nullptr : get_zset_const(keys.front());
+      if (first) {
+        for (const auto &it : first->values.range_by_rank(0, -1)) {
+          result_scores.emplace(it.item, it.score);
+        }
+
+        for (std::size_t i = 1; i < keys.size(); ++i) {
+          const auto *next = get_zset_const(keys[i]);
+          if (!next) {
+            continue;
+          }
+          for (const auto &it : next->values.range_by_rank(0, -1)) {
+            result_scores.erase(it.item);
+          }
+          if (result_scores.empty()) {
+            break;
+          }
+        }
+      }
+    }
+
+    if (store_result) {
+      if (result_scores.empty()) {
+        values_.erase(destination);
+        return StoreValue{StringObject::from(0)};
+      }
+
+      SortedSetObject built;
+      for (const auto &kv : result_scores) {
+        built.values.add(kv.first, kv.second);
+      }
+      apply_set(destination, StoreValue{std::move(built)});
+      return StoreValue{
+          StringObject::from(static_cast<int64_t>(result_scores.size()))};
+    }
+
+    std::vector<SortedSet::Item> items;
+    items.reserve(result_scores.size());
+    for (const auto &kv : result_scores) {
+      items.push_back({kv.first, kv.second});
+    }
+    std::sort(items.begin(), items.end(),
+              [](const SortedSet::Item &lhs, const SortedSet::Item &rhs) {
+                if (lhs.score != rhs.score) {
+                  return lhs.score < rhs.score;
+                }
+                return lhs.item < rhs.item;
+              });
+
+    ListObject out = flatten_items(items, withscores);
+    return StoreValue{std::move(out)};
   }
   case CommandType::Replay:
     return std::nullopt;

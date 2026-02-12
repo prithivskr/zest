@@ -33,6 +33,20 @@ std::optional<std::string> render_value(const StoreValue &value, bool quote) {
     out << "]";
     return out.str();
   }
+  if (const auto *zset_obj = std::get_if<SortedSetObject>(&value)) {
+    std::ostringstream out;
+    out << "[";
+    const auto items = zset_obj->values.range_by_rank(0, -1);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << "[" << quote_string(items[i].item) << ", " << items[i].score
+          << "]";
+    }
+    out << "]";
+    return out.str();
+  }
   return std::nullopt;
 }
 
@@ -86,15 +100,20 @@ int main() {
     const auto &cmd = std::get<ParsedCommand>(result);
 
     if (cmd.type == CommandType::Replay) {
-      const auto *path_obj = std::get_if<StringObject>(&cmd.arguments[0].value);
-      if (!path_obj) {
+      std::string replay_path;
+      if (const auto *path_obj =
+              std::get_if<StringObject>(&cmd.arguments[0].value)) {
+        replay_path = path_obj->to_string();
+      } else if (const auto *path_token =
+                     std::get_if<TokenObject>(&cmd.arguments[0].value)) {
+        replay_path = path_token->to_string();
+      } else {
         std::cout << "(error) invalid replay path\n";
         continue;
       }
 
       std::string replay_error;
-      if (!replay_wal_file(path_obj->to_string(), parser, store,
-                           replay_error)) {
+      if (!replay_wal_file(replay_path, parser, store, replay_error)) {
         std::cout << "(error) " << replay_error << "\n";
         continue;
       }
@@ -140,14 +159,39 @@ int main() {
     case CommandType::LLen:
     case CommandType::LIndex:
     case CommandType::LRange:
-    case CommandType::LRem: {
+    case CommandType::LRem:
+    case CommandType::ZAdd:
+    case CommandType::ZRem:
+    case CommandType::ZPopMin:
+    case CommandType::ZPopMax:
+    case CommandType::ZMPop:
+    case CommandType::ZIncrBy:
+    case CommandType::ZScore:
+    case CommandType::ZMScore:
+    case CommandType::ZRank:
+    case CommandType::ZRevRank:
+    case CommandType::ZRange:
+    case CommandType::ZRangeByScore:
+    case CommandType::ZRevRangeByScore:
+    case CommandType::ZRevRange:
+    case CommandType::ZCard:
+    case CommandType::ZCount:
+    case CommandType::ZRemRangeByScore:
+    case CommandType::ZRemRangeByRank:
+    case CommandType::ZUnionStore:
+    case CommandType::ZInterStore:
+    case CommandType::ZDiffStore:
+    case CommandType::ZUnion:
+    case CommandType::ZInter:
+    case CommandType::ZDiff: {
       if (!exec_result) {
         std::cout << "(nil)\n";
         break;
       }
       const bool quote =
           cmd.type == CommandType::Get || cmd.type == CommandType::LPop ||
-          cmd.type == CommandType::RPop || cmd.type == CommandType::LIndex;
+          cmd.type == CommandType::RPop || cmd.type == CommandType::LIndex ||
+          cmd.type == CommandType::ZScore || cmd.type == CommandType::ZIncrBy;
       auto rendered = render_value(*exec_result, quote);
       if (rendered) {
         std::cout << *rendered << "\n";
