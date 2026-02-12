@@ -246,6 +246,15 @@ std::vector<std::string> collect_members(const SetObject &set_obj) {
   return out;
 }
 
+std::vector<std::string> collect_hash_fields(const HashObject &hash_obj) {
+  std::vector<std::string> out;
+  out.reserve(hash_obj.values.size());
+  for (const auto &kv : hash_obj.values) {
+    out.push_back(kv.first);
+  }
+  return out;
+}
+
 ListObject list_from_members(std::vector<std::string> members, bool sort) {
   if (sort) {
     std::sort(members.begin(), members.end());
@@ -477,6 +486,45 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     auto *set_obj = std::get_if<SetObject>(&it->second);
     if (set_obj && set_obj->values.empty()) {
+      values_.erase(it);
+    }
+  };
+  auto get_or_create_hash = [&](std::string_view key) -> HashObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      auto [inserted_it, _] =
+          values_.emplace(std::string(key), StoreValue{HashObject{}});
+      return std::get_if<HashObject>(&inserted_it->second);
+    }
+
+    auto *hash_obj = std::get_if<HashObject>(&it->second);
+    if (!hash_obj) {
+      it->second = StoreValue{HashObject{}};
+      hash_obj = std::get_if<HashObject>(&it->second);
+    }
+    return hash_obj;
+  };
+  auto get_hash = [&](std::string_view key) -> HashObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<HashObject>(&it->second);
+  };
+  auto get_hash_const = [&](std::string_view key) -> const HashObject * {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return nullptr;
+    }
+    return std::get_if<HashObject>(&it->second);
+  };
+  auto erase_if_hash_empty = [&](std::string_view key) {
+    auto it = values_.find(key);
+    if (it == values_.end()) {
+      return;
+    }
+    auto *hash_obj = std::get_if<HashObject>(&it->second);
+    if (hash_obj && hash_obj->values.empty()) {
       values_.erase(it);
     }
   };
@@ -2001,6 +2049,175 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
 
     return StoreValue{StringObject::from(static_cast<int64_t>(count))};
+  }
+  case CommandType::HSet: {
+    const auto *key = get_identifier_arg(0);
+    if (!key || command.arguments.size() < 3 ||
+        ((command.arguments.size() - 1) % 2 != 0)) {
+      return std::nullopt;
+    }
+
+    auto *hash_obj = get_or_create_hash(key->to_string());
+    if (!hash_obj) {
+      return std::nullopt;
+    }
+
+    int64_t added = 0;
+    for (std::size_t i = 1; i < command.arguments.size(); i += 2) {
+      auto field = get_text_arg(i);
+      auto value = get_text_arg(i + 1);
+      if (!field || !value) {
+        return std::nullopt;
+      }
+
+      auto [it, inserted] =
+          hash_obj->values.emplace(*field, StringObject::from(*value));
+      if (inserted) {
+        ++added;
+      } else {
+        it->second = StringObject::from(*value);
+      }
+    }
+
+    return StoreValue{StringObject::from(added)};
+  }
+  case CommandType::HSetNx: {
+    const auto *key = get_identifier_arg(0);
+    auto field = get_text_arg(1);
+    auto value = get_text_arg(2);
+    if (!key || !field || !value) {
+      return std::nullopt;
+    }
+
+    auto *hash_obj = get_or_create_hash(key->to_string());
+    if (!hash_obj) {
+      return std::nullopt;
+    }
+    const bool inserted =
+        hash_obj->values.emplace(*field, StringObject::from(*value)).second;
+    return StoreValue{StringObject::from(inserted ? 1 : 0)};
+  }
+  case CommandType::HGet: {
+    const auto *key = get_identifier_arg(0);
+    auto field = get_text_arg(1);
+    if (!key || !field) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    if (!hash_obj) {
+      return std::nullopt;
+    }
+    auto it = hash_obj->values.find(*field);
+    if (it == hash_obj->values.end()) {
+      return std::nullopt;
+    }
+    return StoreValue{it->second};
+  }
+  case CommandType::HMGet: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    ListObject out;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      auto field = get_text_arg(i);
+      if (!field) {
+        return std::nullopt;
+      }
+      if (hash_obj) {
+        auto it = hash_obj->values.find(*field);
+        if (it != hash_obj->values.end()) {
+          out.values.push_back(it->second);
+          continue;
+        }
+      }
+      out.values.push_back(StringObject::from("nil"));
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::HGetAll: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    ListObject out;
+    if (!hash_obj) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto fields = collect_hash_fields(*hash_obj);
+    std::sort(fields.begin(), fields.end());
+    for (const auto &field : fields) {
+      out.values.push_back(StringObject::from(field));
+      out.values.push_back(hash_obj->values.at(field));
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::HExists: {
+    const auto *key = get_identifier_arg(0);
+    auto field = get_text_arg(1);
+    if (!key || !field) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    const bool exists =
+        hash_obj && hash_obj->values.find(*field) != hash_obj->values.end();
+    return StoreValue{StringObject::from(exists ? 1 : 0)};
+  }
+  case CommandType::HLen: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    const int64_t size =
+        hash_obj ? static_cast<int64_t>(hash_obj->values.size()) : int64_t{0};
+    return StoreValue{StringObject::from(size)};
+  }
+  case CommandType::HKeys: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    ListObject out;
+    if (!hash_obj) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto fields = collect_hash_fields(*hash_obj);
+    std::sort(fields.begin(), fields.end());
+    for (const auto &field : fields) {
+      out.values.push_back(StringObject::from(field));
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::HVals: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    ListObject out;
+    if (!hash_obj) {
+      return StoreValue{std::move(out)};
+    }
+
+    auto fields = collect_hash_fields(*hash_obj);
+    std::sort(fields.begin(), fields.end());
+    for (const auto &field : fields) {
+      out.values.push_back(hash_obj->values.at(field));
+    }
+    return StoreValue{std::move(out)};
   }
   case CommandType::Replay:
     return std::nullopt;

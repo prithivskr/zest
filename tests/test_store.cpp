@@ -473,3 +473,85 @@ TEST_CASE("Store executes regular set set-ops") {
   REQUIRE(stored_diff.has_value());
   REQUIRE(std::get<StringObject>(*stored_diff).as_int().value() == 1);
 }
+
+TEST_CASE("Store executes hash core and inspection commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto created = run("HSET profile name alice age 30");
+  REQUIRE(created.has_value());
+  REQUIRE(std::get<StringObject>(*created).as_int().value() == 2);
+
+  auto updated = run("HSET profile name bob");
+  REQUIRE(updated.has_value());
+  REQUIRE(std::get<StringObject>(*updated).as_int().value() == 0);
+
+  auto hget = run("HGET profile name");
+  REQUIRE(hget.has_value());
+  REQUIRE(std::get<StringObject>(*hget).to_string() == "bob");
+
+  auto hmget = run("HMGET profile name age missing");
+  REQUIRE(hmget.has_value());
+  const auto &hmget_values = std::get<ListObject>(*hmget).values;
+  REQUIRE(hmget_values.size() == 3);
+  REQUIRE(hmget_values[0].to_string() == "bob");
+  REQUIRE(hmget_values[1].to_string() == "30");
+  REQUIRE(hmget_values[2].to_string() == "nil");
+
+  auto hmget_missing = run("HMGET absent one two");
+  REQUIRE(hmget_missing.has_value());
+  const auto &hmget_missing_values = std::get<ListObject>(*hmget_missing).values;
+  REQUIRE(hmget_missing_values.size() == 2);
+  REQUIRE(hmget_missing_values[0].to_string() == "nil");
+  REQUIRE(hmget_missing_values[1].to_string() == "nil");
+
+  auto hexists = run("HEXISTS profile age");
+  REQUIRE(hexists.has_value());
+  REQUIRE(std::get<StringObject>(*hexists).as_int().value() == 1);
+
+  auto hlen = run("HLEN profile");
+  REQUIRE(hlen.has_value());
+  REQUIRE(std::get<StringObject>(*hlen).as_int().value() == 2);
+
+  auto hkeys = run("HKEYS profile");
+  REQUIRE(hkeys.has_value());
+  const auto &hkeys_values = std::get<ListObject>(*hkeys).values;
+  REQUIRE(hkeys_values.size() == 2);
+  REQUIRE(hkeys_values[0].to_string() == "age");
+  REQUIRE(hkeys_values[1].to_string() == "name");
+
+  auto hvals = run("HVALS profile");
+  REQUIRE(hvals.has_value());
+  const auto &hvals_values = std::get<ListObject>(*hvals).values;
+  REQUIRE(hvals_values.size() == 2);
+  REQUIRE(hvals_values[0].to_string() == "30");
+  REQUIRE(hvals_values[1].to_string() == "bob");
+
+  auto hgetall = run("HGETALL profile");
+  REQUIRE(hgetall.has_value());
+  const auto &all_values = std::get<ListObject>(*hgetall).values;
+  REQUIRE(all_values.size() == 4);
+  REQUIRE(all_values[0].to_string() == "age");
+  REQUIRE(all_values[1].to_string() == "30");
+  REQUIRE(all_values[2].to_string() == "name");
+  REQUIRE(all_values[3].to_string() == "bob");
+
+  auto hsetnx_existing = run("HSETNX profile age 99");
+  REQUIRE(hsetnx_existing.has_value());
+  REQUIRE(std::get<StringObject>(*hsetnx_existing).as_int().value() == 0);
+  REQUIRE(std::get<StringObject>(*run("HGET profile age")).to_string() == "30");
+
+  auto hsetnx_new = run("HSETNX profile city nyc");
+  REQUIRE(hsetnx_new.has_value());
+  REQUIRE(std::get<StringObject>(*hsetnx_new).as_int().value() == 1);
+  REQUIRE(std::get<StringObject>(*run("HGET profile city")).to_string() ==
+          "nyc");
+}
