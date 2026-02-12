@@ -196,6 +196,32 @@ TEST_CASE("Parser handles regular set command argument shapes") {
           CommandType::SUnionStore);
 }
 
+TEST_CASE("Parser handles hash command argument shapes") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+
+  auto hset = parser.parse("HSET profile name alice age 30");
+  REQUIRE(std::holds_alternative<ParsedCommand>(hset));
+  const auto &hset_cmd = std::get<ParsedCommand>(hset);
+  REQUIRE(hset_cmd.type == CommandType::HSet);
+  REQUIRE(hset_cmd.mutating);
+  REQUIRE(hset_cmd.arguments.size() == 5);
+  REQUIRE(std::holds_alternative<TokenObject>(hset_cmd.arguments[1].value));
+
+  auto hincrby = parser.parse("HINCRBY stats views 5");
+  REQUIRE(std::holds_alternative<ParsedCommand>(hincrby));
+  REQUIRE(std::get<ParsedCommand>(hincrby).type == CommandType::HIncrBy);
+  REQUIRE(std::get<ParsedCommand>(hincrby).mutating);
+
+  auto hrand = parser.parse("HRANDFIELD profile 2 WITHVALUES");
+  REQUIRE(std::holds_alternative<ParsedCommand>(hrand));
+  const auto &hrand_cmd = std::get<ParsedCommand>(hrand);
+  REQUIRE(hrand_cmd.type == CommandType::HRandField);
+  REQUIRE_FALSE(hrand_cmd.mutating);
+  REQUIRE(hrand_cmd.arguments.size() == 3);
+}
+
 TEST_CASE("Parser returns meaningful errors") {
   CommandRegistry registry;
   REQUIRE(

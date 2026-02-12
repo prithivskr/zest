@@ -42,6 +42,10 @@ bool operator==(const SetObject &lhs, const SetObject &rhs) {
   return lhs.values == rhs.values;
 }
 
+bool operator==(const HashObject &lhs, const HashObject &rhs) {
+  return lhs.values == rhs.values;
+}
+
 StringObject StringObject::from(std::string_view s) {
   int64_t n;
   auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), n);

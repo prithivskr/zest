@@ -65,7 +65,19 @@ enum class CommandType {
   SInterStore,
   SInterCard,
   SDiff,
-  SDiffStore
+  SDiffStore,
+  HSet,
+  HSetNx,
+  HGet,
+  HMGet,
+  HGetAll,
+  HDel,
+  HExists,
+  HLen,
+  HKeys,
+  HVals,
+  HIncrBy,
+  HRandField
 };
 
 enum class ArgumentType { StringObject, Identifier, Token };

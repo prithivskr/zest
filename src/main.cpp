@@ -65,6 +65,26 @@ std::optional<std::string> render_value(const StoreValue &value, bool quote) {
     out << "}";
     return out.str();
   }
+  if (const auto *hash_obj = std::get_if<HashObject>(&value)) {
+    std::vector<std::string> fields;
+    fields.reserve(hash_obj->values.size());
+    for (const auto &kv : hash_obj->values) {
+      fields.push_back(kv.first);
+    }
+    std::sort(fields.begin(), fields.end());
+
+    std::ostringstream out;
+    out << "{";
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(fields[i]) << ": "
+          << quote_string(hash_obj->values.at(fields[i]).to_string());
+    }
+    out << "}";
+    return out.str();
+  }
   return std::nullopt;
 }
 
@@ -217,7 +237,19 @@ int main() {
     case CommandType::SInterStore:
     case CommandType::SInterCard:
     case CommandType::SDiff:
-    case CommandType::SDiffStore: {
+    case CommandType::SDiffStore:
+    case CommandType::HSet:
+    case CommandType::HSetNx:
+    case CommandType::HGet:
+    case CommandType::HMGet:
+    case CommandType::HGetAll:
+    case CommandType::HDel:
+    case CommandType::HExists:
+    case CommandType::HLen:
+    case CommandType::HKeys:
+    case CommandType::HVals:
+    case CommandType::HIncrBy:
+    case CommandType::HRandField: {
       if (!exec_result) {
         std::cout << "(nil)\n";
         break;
@@ -225,7 +257,8 @@ int main() {
       const bool quote =
           cmd.type == CommandType::Get || cmd.type == CommandType::LPop ||
           cmd.type == CommandType::RPop || cmd.type == CommandType::LIndex ||
-          cmd.type == CommandType::ZScore || cmd.type == CommandType::ZIncrBy;
+          cmd.type == CommandType::ZScore || cmd.type == CommandType::ZIncrBy ||
+          cmd.type == CommandType::HGet;
       auto rendered = render_value(*exec_result, quote);
       if (rendered) {
         std::cout << *rendered << "\n";

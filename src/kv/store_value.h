@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <variant>
 
@@ -49,5 +50,14 @@ struct SetObject {
 
 bool operator==(const SetObject &lhs, const SetObject &rhs);
 
+struct HashObject {
+  std::unordered_map<std::string, StringObject, zest::TransparentStringHash,
+                     zest::TransparentStringEqual>
+      values;
+};
+
+bool operator==(const HashObject &lhs, const HashObject &rhs);
+
 using StoreValue =
-    std::variant<StringObject, ListObject, SortedSetObject, SetObject>;
+    std::variant<StringObject, ListObject, SortedSetObject, SetObject,
+                 HashObject>;
