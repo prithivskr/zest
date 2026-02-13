@@ -555,3 +555,69 @@ TEST_CASE("Store executes hash core and inspection commands") {
   REQUIRE(std::get<StringObject>(*run("HGET profile city")).to_string() ==
           "nyc");
 }
+
+TEST_CASE("Store executes hash numeric, deletion, and random commands") {
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto inc1 = run("HINCRBY counters hits 5");
+  REQUIRE(inc1.has_value());
+  REQUIRE(std::get<StringObject>(*inc1).as_int().value() == 5);
+
+  auto inc2 = run("HINCRBY counters hits -2");
+  REQUIRE(inc2.has_value());
+  REQUIRE(std::get<StringObject>(*inc2).as_int().value() == 3);
+
+  REQUIRE(run("HSET counters label text").has_value());
+  auto bad_inc = run("HINCRBY counters label 1");
+  REQUIRE_FALSE(bad_inc.has_value());
+
+  REQUIRE(run("HSET bag a 1 b 2 c 3").has_value());
+  auto removed = run("HDEL bag b missing");
+  REQUIRE(removed.has_value());
+  REQUIRE(std::get<StringObject>(*removed).as_int().value() == 1);
+
+  auto single = run("HRANDFIELD bag");
+  REQUIRE(single.has_value());
+  const auto single_field = std::get<StringObject>(*single).to_string();
+  REQUIRE((single_field == "a" || single_field == "c"));
+
+  auto missing_single = run("HRANDFIELD none");
+  REQUIRE_FALSE(missing_single.has_value());
+
+  auto missing_multi = run("HRANDFIELD none 2");
+  REQUIRE(missing_multi.has_value());
+  REQUIRE(std::get<ListObject>(*missing_multi).values.empty());
+
+  auto distinct = run("HRANDFIELD bag 5");
+  REQUIRE(distinct.has_value());
+  const auto &distinct_values = std::get<ListObject>(*distinct).values;
+  REQUIRE(distinct_values.size() == 2);
+
+  auto repeat = run("HRANDFIELD bag -5");
+  REQUIRE(repeat.has_value());
+  const auto &repeat_values = std::get<ListObject>(*repeat).values;
+  REQUIRE(repeat_values.size() == 5);
+  for (const auto &v : repeat_values) {
+    REQUIRE((v.to_string() == "a" || v.to_string() == "c"));
+  }
+
+  auto with_values = run("HRANDFIELD bag 5 WITHVALUES");
+  REQUIRE(with_values.has_value());
+  const auto &pairs = std::get<ListObject>(*with_values).values;
+  REQUIRE(pairs.size() == 4);
+  for (std::size_t i = 0; i < pairs.size(); i += 2) {
+    const auto field = pairs[i].to_string();
+    const auto value = pairs[i + 1].to_string();
+    REQUIRE((field == "a" || field == "c"));
+    REQUIRE((value == "1" || value == "3"));
+  }
+}

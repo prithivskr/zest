@@ -2158,6 +2158,28 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     }
     return StoreValue{std::move(out)};
   }
+  case CommandType::HDel: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    auto *hash_obj = get_hash(key->to_string());
+    if (!hash_obj) {
+      return StoreValue{StringObject::from(0)};
+    }
+
+    int64_t removed = 0;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i) {
+      auto field = get_text_arg(i);
+      if (!field) {
+        return std::nullopt;
+      }
+      removed += static_cast<int64_t>(hash_obj->values.erase(*field));
+    }
+    erase_if_hash_empty(key->to_string());
+    return StoreValue{StringObject::from(removed)};
+  }
   case CommandType::HExists: {
     const auto *key = get_identifier_arg(0);
     auto field = get_text_arg(1);
@@ -2216,6 +2238,115 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     std::sort(fields.begin(), fields.end());
     for (const auto &field : fields) {
       out.values.push_back(hash_obj->values.at(field));
+    }
+    return StoreValue{std::move(out)};
+  }
+  case CommandType::HIncrBy: {
+    const auto *key = get_identifier_arg(0);
+    auto field = get_text_arg(1);
+    auto increment_text = get_text_arg(2);
+    if (!key || !field || !increment_text) {
+      return std::nullopt;
+    }
+
+    auto increment = parse_int64_token(*increment_text);
+    if (!increment) {
+      return std::nullopt;
+    }
+
+    auto *hash_obj = get_or_create_hash(key->to_string());
+    if (!hash_obj) {
+      return std::nullopt;
+    }
+
+    int64_t current = 0;
+    if (auto it = hash_obj->values.find(*field); it != hash_obj->values.end()) {
+      auto current_int = it->second.as_int();
+      if (!current_int) {
+        return std::nullopt;
+      }
+      current = *current_int;
+    }
+
+    const int64_t updated = current + *increment;
+    hash_obj->values[*field] = StringObject::from(updated);
+    return StoreValue{StringObject::from(updated)};
+  }
+  case CommandType::HRandField: {
+    const auto *key = get_identifier_arg(0);
+    if (!key) {
+      return std::nullopt;
+    }
+
+    const bool has_count = command.arguments.size() > 1;
+    int64_t count = 1;
+    if (has_count) {
+      auto count_text = get_text_arg(1);
+      if (!count_text) {
+        return std::nullopt;
+      }
+      auto parsed_count = parse_int64_token(*count_text);
+      if (!parsed_count) {
+        return std::nullopt;
+      }
+      count = *parsed_count;
+    }
+
+    bool withvalues = false;
+    if (command.arguments.size() > 2) {
+      auto withvalues_text = get_text_arg(2);
+      if (!withvalues_text || to_upper(*withvalues_text) != "WITHVALUES") {
+        return std::nullopt;
+      }
+      withvalues = true;
+    }
+    if (!has_count && withvalues) {
+      return std::nullopt;
+    }
+
+    const auto *hash_obj = get_hash_const(key->to_string());
+    if (!hash_obj || hash_obj->values.empty()) {
+      if (has_count) {
+        return StoreValue{ListObject{}};
+      }
+      return std::nullopt;
+    }
+
+    auto fields = collect_hash_fields(*hash_obj);
+    if (!has_count) {
+      std::uniform_int_distribution<std::size_t> dist(0, fields.size() - 1);
+      return StoreValue{StringObject::from(fields[dist(random_engine())])};
+    }
+
+    ListObject out;
+    if (count == 0) {
+      return StoreValue{std::move(out)};
+    }
+
+    if (count > 0) {
+      std::shuffle(fields.begin(), fields.end(), random_engine());
+      const std::size_t take = std::min<std::size_t>(
+          static_cast<std::size_t>(count), fields.size());
+      for (std::size_t i = 0; i < take; ++i) {
+        out.values.push_back(StringObject::from(fields[i]));
+        if (withvalues) {
+          out.values.push_back(hash_obj->values.at(fields[i]));
+        }
+      }
+      return StoreValue{std::move(out)};
+    }
+
+    if (count == std::numeric_limits<int64_t>::min()) {
+      return std::nullopt;
+    }
+    const std::size_t take = static_cast<std::size_t>(-count);
+    std::uniform_int_distribution<std::size_t> dist(0, fields.size() - 1);
+    for (std::size_t i = 0; i < take; ++i) {
+      const auto &field = fields[dist(random_engine())];
+      out.values.push_back(StringObject::from(field));
+      if (withvalues) {
+        out.values.push_back(hash_obj->values.at(field));
+      }
     }
     return StoreValue{std::move(out)};
   }
