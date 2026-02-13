@@ -1,0 +1,136 @@
+syntax = "proto3";
+
+package zest;
+
+message Envelope {
+  uint64 request_id  = 100;
+  uint64 in_reply_to = 101;
+  string from        = 102;
+  string to          = 103;
+
+  oneof body {
+    RequestVote              request_vote         = 1;
+    RequestVoteResponse      request_vote_resp    = 2;
+    AppendEntries            append_entries       = 3;
+    AppendEntriesResponse    append_entries_resp  = 4;
+    InstallSnapshot          install_snapshot     = 5;
+    InstallSnapshotResponse  install_snapshot_resp = 6;
+
+    ClientPut      client_put   = 10;
+    ClientGet      client_get   = 11;
+    ClientDelete   client_del   = 12;
+    ClientResponse client_resp  = 13;
+  }
+}
+
+message RequestVote {
+  uint64 term           = 1;
+  string candidate_id   = 2;
+  uint64 last_log_index = 3;
+  uint64 last_log_term  = 4;
+  bool   pre_vote       = 5;
+}
+
+message RequestVoteResponse {
+  uint64 term         = 1;
+  bool   vote_granted = 2;
+  bool   pre_vote     = 3;
+  string voter_id     = 4;
+}
+
+message LogEntry {
+  uint64 index   = 1;
+  uint64 term    = 2;
+  bytes  command = 3;
+}
+
+message AppendEntries {
+  uint64           term           = 1;
+  string           leader_id      = 2;
+  uint64           prev_log_index = 3;
+  uint64           prev_log_term  = 4;
+  repeated LogEntry entries       = 5;
+  uint64           leader_commit  = 6;
+}
+
+message AppendEntriesResponse {
+  uint64 term           = 1;
+  bool   success        = 2;
+  uint64 match_index    = 3;
+
+  uint64 conflict_term  = 4;
+  uint64 conflict_index = 5;
+  string follower_id    = 6;
+}
+
+message InstallSnapshot {
+  uint64 term                = 1;
+  string leader_id           = 2;
+  uint64 last_included_index = 3;
+  uint64 last_included_term  = 4;
+  uint64 offset              = 5;
+  bytes  data                = 6;
+  bool   done                = 7;
+}
+
+message InstallSnapshotResponse {
+  uint64 term        = 1;
+  uint64 offset      = 2;
+  bool   success     = 3;
+  string follower_id = 4;
+}
+
+enum CommandType {
+  COMMAND_UNKNOWN = 0;
+  COMMAND_PUT     = 1;
+  COMMAND_DELETE  = 2;
+  COMMAND_NOOP    = 3;
+}
+
+message Command {
+  CommandType type      = 1;
+  string      key       = 2;
+  bytes       value     = 3;
+  string      client_id = 4;
+  uint64      seq_num   = 5;
+}
+
+message ClientPut {
+  string client_id = 1;
+  uint64 seq_num   = 2;
+  string key       = 3;
+  bytes  value     = 4;
+}
+
+message ClientGet {
+  string client_id = 1;
+  uint64 seq_num   = 2;
+  string key       = 3;
+}
+
+message ClientDelete {
+  string client_id = 1;
+  uint64 seq_num   = 2;
+  string key       = 3;
+}
+
+enum ClientError {
+  CLIENT_ERROR_NONE          = 0;
+  CLIENT_ERROR_NOT_LEADER    = 1;
+  CLIENT_ERROR_KEY_NOT_FOUND = 2;
+  CLIENT_ERROR_TIMEOUT       = 3;
+  CLIENT_ERROR_INTERNAL      = 4;
+}
+
+message LeaderHint {
+  string leader_id   = 1;
+  string leader_addr = 2;
+}
+
+message ClientResponse {
+  bool        ok           = 1;
+  bytes       value        = 2;
+  ClientError error        = 3;
+  string      error_msg    = 4;
+  LeaderHint  leader_hint  = 5;
+}
