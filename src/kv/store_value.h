@@ -58,6 +58,5 @@ struct HashObject {
 
 bool operator==(const HashObject &lhs, const HashObject &rhs);
 
-using StoreValue =
-    std::variant<StringObject, ListObject, SortedSetObject, SetObject,
-                 HashObject>;
+using StoreValue = std::variant<StringObject, ListObject, SortedSetObject,
+                                SetObject, HashObject>;

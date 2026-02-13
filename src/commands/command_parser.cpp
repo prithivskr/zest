@@ -280,6 +280,38 @@ ParseResult CommandParser::parse(std::string_view input) const {
     return ParseError{"empty command"};
   }
 
+  std::optional<std::size_t> pipe_index;
+  for (std::size_t i = 0; i < tokens->size(); ++i) {
+    if (!(*tokens)[i].quoted && (*tokens)[i].value == "|>") {
+      if (pipe_index.has_value()) {
+        return ParseError{"multiple '|>' suffixes are not supported"};
+      }
+      pipe_index = i;
+    }
+  }
+
+  std::optional<std::string> pipe_store_key;
+  if (pipe_index.has_value()) {
+    const std::size_t idx = *pipe_index;
+    if (idx == 0 || idx + 2 != tokens->size()) {
+      return ParseError{"pipe suffix must be exactly '|> <destination>'"};
+    }
+
+    const auto &destination = (*tokens)[idx + 1];
+    if (destination.quoted) {
+      return ParseError{"pipe destination must be an unquoted identifier"};
+    }
+
+    auto identifier_error = validate_identifier(destination.value);
+    if (identifier_error) {
+      return ParseError{"invalid pipe destination '" + destination.value +
+                        "': " + *identifier_error};
+    }
+
+    pipe_store_key = destination.value;
+    tokens->erase(tokens->begin() + idx, tokens->end());
+  }
+
   const std::string command_name = to_upper((*tokens)[0].value);
   const CommandSpec *spec = registry_.query_spec(command_name);
   if (!spec) {
@@ -289,6 +321,11 @@ ParseResult CommandParser::parse(std::string_view input) const {
   auto command = build_parsed_command(*spec, *tokens, error);
   if (!command) {
     return ParseError{error};
+  }
+
+  if (pipe_store_key.has_value()) {
+    command->pipe_store_key = std::move(*pipe_store_key);
+    command->mutating = true;
   }
 
   return *command;

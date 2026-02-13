@@ -3,9 +3,9 @@
 #include "kv/store.h"
 #include "wal/write_ahead_log.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
-#include <algorithm>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -216,9 +216,6 @@ int main() {
     case CommandType::ZCount:
     case CommandType::ZRemRangeByScore:
     case CommandType::ZRemRangeByRank:
-    case CommandType::ZUnionStore:
-    case CommandType::ZInterStore:
-    case CommandType::ZDiffStore:
     case CommandType::ZUnion:
     case CommandType::ZInter:
     case CommandType::ZDiff:
@@ -232,12 +229,9 @@ int main() {
     case CommandType::SRandMember:
     case CommandType::SMove:
     case CommandType::SUnion:
-    case CommandType::SUnionStore:
     case CommandType::SInter:
-    case CommandType::SInterStore:
     case CommandType::SInterCard:
     case CommandType::SDiff:
-    case CommandType::SDiffStore:
     case CommandType::HSet:
     case CommandType::HSetNx:
     case CommandType::HGet:
@@ -270,6 +264,10 @@ int main() {
     case CommandType::Unknown:
       std::cout << "(error) unsupported command\n";
       break;
+    }
+
+    if (cmd.pipe_store_key.has_value() && exec_result.has_value()) {
+      store.apply_set(*cmd.pipe_store_key, *exec_result);
     }
   }
 

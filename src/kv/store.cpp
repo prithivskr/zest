@@ -232,8 +232,8 @@ std::optional<AggregateMode> parse_aggregate_mode(std::string_view token) {
 }
 
 std::mt19937 &random_engine() {
-  static std::mt19937 engine(static_cast<std::mt19937::result_type>(
-      std::random_device{}()));
+  static std::mt19937 engine(
+      static_cast<std::mt19937::result_type>(std::random_device{}()));
   return engine;
 }
 
@@ -1441,30 +1441,12 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     erase_if_zset_empty(key->to_string());
     return StoreValue{StringObject::from(removed)};
   }
-  case CommandType::ZUnionStore:
-  case CommandType::ZInterStore:
-  case CommandType::ZDiffStore:
   case CommandType::ZUnion:
   case CommandType::ZInter:
   case CommandType::ZDiff: {
-    const bool store_result = command.type == CommandType::ZUnionStore ||
-                              command.type == CommandType::ZInterStore ||
-                              command.type == CommandType::ZDiffStore;
-    const bool is_union = command.type == CommandType::ZUnion ||
-                          command.type == CommandType::ZUnionStore;
-    const bool is_inter = command.type == CommandType::ZInter ||
-                          command.type == CommandType::ZInterStore;
-
-    std::string destination;
+    const bool is_union = command.type == CommandType::ZUnion;
+    const bool is_inter = command.type == CommandType::ZInter;
     std::size_t idx = 0;
-    if (store_result) {
-      const auto *dst = get_identifier_arg(0);
-      if (!dst) {
-        return std::nullopt;
-      }
-      destination = dst->to_string();
-      idx = 1;
-    }
 
     const auto *numkeys_token = get_token_arg(idx++);
     if (!numkeys_token) {
@@ -1500,7 +1482,7 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       }
 
       const auto upper = to_upper(opt->to_string());
-      if (upper == "WITHSCORES" && !store_result) {
+      if (upper == "WITHSCORES") {
         withscores = true;
       } else if (upper == "WEIGHTS" && !(!is_union && !is_inter)) {
         if (idx + *numkeys > command.arguments.size()) {
@@ -1613,21 +1595,6 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       }
     }
 
-    if (store_result) {
-      if (result_scores.empty()) {
-        values_.erase(destination);
-        return StoreValue{StringObject::from(0)};
-      }
-
-      SortedSetObject built;
-      for (const auto &kv : result_scores) {
-        built.values.add(kv.first, kv.second);
-      }
-      apply_set(destination, StoreValue{std::move(built)});
-      return StoreValue{
-          StringObject::from(static_cast<int64_t>(result_scores.size()))};
-    }
-
     std::vector<SortedSet::Item> items;
     items.reserve(result_scores.size());
     for (const auto &kv : result_scores) {
@@ -1727,9 +1694,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
 
     auto members = collect_members(*set_obj);
     std::shuffle(members.begin(), members.end(), random_engine());
-    const std::size_t take =
-        std::min<std::size_t>(static_cast<std::size_t>(*parsed_count),
-                              members.size());
+    const std::size_t take = std::min<std::size_t>(
+        static_cast<std::size_t>(*parsed_count), members.size());
 
     for (std::size_t i = 0; i < take; ++i) {
       out.values.push_back(StringObject::from(members[i]));
@@ -1826,9 +1792,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     auto members = collect_members(*set_obj);
     if (*parsed_count > 0) {
       std::shuffle(members.begin(), members.end(), random_engine());
-      const std::size_t take =
-          std::min<std::size_t>(static_cast<std::size_t>(*parsed_count),
-                                members.size());
+      const std::size_t take = std::min<std::size_t>(
+          static_cast<std::size_t>(*parsed_count), members.size());
       for (std::size_t i = 0; i < take; ++i) {
         out.values.push_back(StringObject::from(members[i]));
       }
@@ -1836,7 +1801,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
       const std::size_t take = static_cast<std::size_t>(-*parsed_count);
       std::uniform_int_distribution<std::size_t> dist(0, members.size() - 1);
       for (std::size_t i = 0; i < take; ++i) {
-        out.values.push_back(StringObject::from(members[dist(random_engine())]));
+        out.values.push_back(
+            StringObject::from(members[dist(random_engine())]));
       }
     }
     return StoreValue{std::move(out)};
@@ -1875,31 +1841,11 @@ std::optional<Store::Value> Store::execute(const Command &command) {
     return StoreValue{StringObject::from(1)};
   }
   case CommandType::SUnion:
-  case CommandType::SUnionStore:
   case CommandType::SInter:
-  case CommandType::SInterStore:
-  case CommandType::SDiff:
-  case CommandType::SDiffStore: {
-    const bool store_result = command.type == CommandType::SUnionStore ||
-                              command.type == CommandType::SInterStore ||
-                              command.type == CommandType::SDiffStore;
-    const bool is_union =
-        command.type == CommandType::SUnion ||
-        command.type == CommandType::SUnionStore;
-    const bool is_inter =
-        command.type == CommandType::SInter ||
-        command.type == CommandType::SInterStore;
-
-    std::string destination;
+  case CommandType::SDiff: {
+    const bool is_union = command.type == CommandType::SUnion;
+    const bool is_inter = command.type == CommandType::SInter;
     std::size_t idx = 0;
-    if (store_result) {
-      const auto *dst = get_identifier_arg(0);
-      if (!dst) {
-        return std::nullopt;
-      }
-      destination = dst->to_string();
-      idx = 1;
-    }
 
     std::vector<std::string> keys;
     keys.reserve(command.arguments.size() - idx);
@@ -1962,16 +1908,6 @@ std::optional<Store::Value> Store::execute(const Command &command) {
           }
         }
       }
-    }
-
-    if (store_result) {
-      const int64_t result_size = static_cast<int64_t>(result.values.size());
-      if (result.values.empty()) {
-        values_.erase(destination);
-      } else {
-        apply_set(destination, StoreValue{std::move(result)});
-      }
-      return StoreValue{StringObject::from(result_size)};
     }
 
     return StoreValue{list_from_members(collect_members(result), true)};
@@ -2325,8 +2261,8 @@ std::optional<Store::Value> Store::execute(const Command &command) {
 
     if (count > 0) {
       std::shuffle(fields.begin(), fields.end(), random_engine());
-      const std::size_t take = std::min<std::size_t>(
-          static_cast<std::size_t>(count), fields.size());
+      const std::size_t take =
+          std::min<std::size_t>(static_cast<std::size_t>(count), fields.size());
       for (std::size_t i = 0; i < take; ++i) {
         out.values.push_back(StringObject::from(fields[i]));
         if (withvalues) {

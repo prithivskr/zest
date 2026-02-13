@@ -142,7 +142,10 @@ bool replay_wal_file(const std::filesystem::path &file_path,
       break;
     }
 
-    store.execute(command);
+    auto replay_result = store.execute(command);
+    if (command.pipe_store_key.has_value() && replay_result.has_value()) {
+      store.apply_set(*command.pipe_store_key, *replay_result);
+    }
   }
 
   if (!in.eof() && in.fail()) {

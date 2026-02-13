@@ -2,6 +2,7 @@
 
 #include "kv/store_value.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -44,9 +45,6 @@ enum class CommandType {
   ZCount,
   ZRemRangeByScore,
   ZRemRangeByRank,
-  ZUnionStore,
-  ZInterStore,
-  ZDiffStore,
   ZUnion,
   ZInter,
   ZDiff,
@@ -60,12 +58,9 @@ enum class CommandType {
   SRandMember,
   SMove,
   SUnion,
-  SUnionStore,
   SInter,
-  SInterStore,
   SInterCard,
   SDiff,
-  SDiffStore,
   HSet,
   HSetNx,
   HGet,
@@ -124,4 +119,5 @@ struct Command {
   CommandType type = CommandType::Unknown;
   std::vector<CommandArgument> arguments;
   bool mutating = false;
+  std::optional<std::string> pipe_store_key;
 };

@@ -295,7 +295,7 @@ TEST_CASE("Store executes sorted set range and removal commands") {
   REQUIRE(popped[1].to_string() == "2");
 }
 
-TEST_CASE("Store executes sorted set set-ops and store variants") {
+TEST_CASE("Store executes sorted set set-ops and pipe storage") {
   CommandRegistry registry;
   REQUIRE(register_builtin_commands(registry));
   CommandParser parser(registry);
@@ -304,7 +304,12 @@ TEST_CASE("Store executes sorted set set-ops and store variants") {
   auto run = [&](std::string_view line) -> std::optional<StoreValue> {
     auto parsed = parser.parse(line);
     REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
-    return store.execute(std::get<ParsedCommand>(parsed));
+    const auto &cmd = std::get<ParsedCommand>(parsed);
+    auto result = store.execute(cmd);
+    if (cmd.pipe_store_key.has_value() && result.has_value()) {
+      store.apply_set(*cmd.pipe_store_key, *result);
+    }
+    return result;
   };
 
   REQUIRE(run("ZADD z1 1 a 2 b").has_value());
@@ -326,13 +331,13 @@ TEST_CASE("Store executes sorted set set-ops and store variants") {
   REQUIRE(diff_values.size() == 1);
   REQUIRE(diff_values[0].to_string() == "a");
 
-  auto stored = run("ZUNIONSTORE out 2 z1 z2");
+  auto stored = run("ZUNION 2 z1 z2 |> out");
   REQUIRE(stored.has_value());
-  REQUIRE(std::get<StringObject>(*stored).as_int().value() == 3);
+  REQUIRE(std::get<ListObject>(*stored).values.size() == 3);
 
-  auto out_card = run("ZCARD out");
-  REQUIRE(out_card.has_value());
-  REQUIRE(std::get<StringObject>(*out_card).as_int().value() == 3);
+  auto out_len = run("LLEN out");
+  REQUIRE(out_len.has_value());
+  REQUIRE(std::get<StringObject>(*out_len).as_int().value() == 3);
 }
 
 TEST_CASE("Store executes regular set core commands") {
@@ -430,7 +435,12 @@ TEST_CASE("Store executes regular set set-ops") {
   auto run = [&](std::string_view line) -> std::optional<StoreValue> {
     auto parsed = parser.parse(line);
     REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
-    return store.execute(std::get<ParsedCommand>(parsed));
+    const auto &cmd = std::get<ParsedCommand>(parsed);
+    auto result = store.execute(cmd);
+    if (cmd.pipe_store_key.has_value() && result.has_value()) {
+      store.apply_set(*cmd.pipe_store_key, *result);
+    }
+    return result;
   };
 
   REQUIRE(run("SADD s1 a b c").has_value());
@@ -461,17 +471,29 @@ TEST_CASE("Store executes regular set set-ops") {
   REQUIRE(inter_card_limited.has_value());
   REQUIRE(std::get<StringObject>(*inter_card_limited).as_int().value() == 1);
 
-  auto stored_union = run("SUNIONSTORE su s1 s2");
+  auto stored_union = run("SUNION s1 s2 |> su");
   REQUIRE(stored_union.has_value());
-  REQUIRE(std::get<StringObject>(*stored_union).as_int().value() == 4);
+  REQUIRE(std::get<ListObject>(*stored_union).values.size() == 4);
 
-  auto stored_inter = run("SINTERSTORE si s1 s2");
+  auto stored_inter = run("SINTER s1 s2 |> si");
   REQUIRE(stored_inter.has_value());
-  REQUIRE(std::get<StringObject>(*stored_inter).as_int().value() == 2);
+  REQUIRE(std::get<ListObject>(*stored_inter).values.size() == 2);
 
-  auto stored_diff = run("SDIFFSTORE sd s1 s2");
+  auto stored_diff = run("SDIFF s1 s2 |> sd");
   REQUIRE(stored_diff.has_value());
-  REQUIRE(std::get<StringObject>(*stored_diff).as_int().value() == 1);
+  REQUIRE(std::get<ListObject>(*stored_diff).values.size() == 1);
+
+  auto stored_union_len = run("LLEN su");
+  REQUIRE(stored_union_len.has_value());
+  REQUIRE(std::get<StringObject>(*stored_union_len).as_int().value() == 4);
+
+  auto stored_inter_len = run("LLEN si");
+  REQUIRE(stored_inter_len.has_value());
+  REQUIRE(std::get<StringObject>(*stored_inter_len).as_int().value() == 2);
+
+  auto stored_diff_len = run("LLEN sd");
+  REQUIRE(stored_diff_len.has_value());
+  REQUIRE(std::get<StringObject>(*stored_diff_len).as_int().value() == 1);
 }
 
 TEST_CASE("Store executes hash core and inspection commands") {
@@ -508,7 +530,8 @@ TEST_CASE("Store executes hash core and inspection commands") {
 
   auto hmget_missing = run("HMGET absent one two");
   REQUIRE(hmget_missing.has_value());
-  const auto &hmget_missing_values = std::get<ListObject>(*hmget_missing).values;
+  const auto &hmget_missing_values =
+      std::get<ListObject>(*hmget_missing).values;
   REQUIRE(hmget_missing_values.size() == 2);
   REQUIRE(hmget_missing_values[0].to_string() == "nil");
   REQUIRE(hmget_missing_values[1].to_string() == "nil");

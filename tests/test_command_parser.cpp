@@ -167,10 +167,13 @@ TEST_CASE("Parser handles sorted set command argument shapes") {
   REQUIRE(std::holds_alternative<ParsedCommand>(zrange));
   REQUIRE(std::get<ParsedCommand>(zrange).type == CommandType::ZRange);
 
-  auto zunionstore = parser.parse("ZUNIONSTORE out 2 a b WEIGHTS 2 3");
-  REQUIRE(std::holds_alternative<ParsedCommand>(zunionstore));
-  REQUIRE(std::get<ParsedCommand>(zunionstore).type ==
-          CommandType::ZUnionStore);
+  auto zunion_pipe = parser.parse("ZUNION 2 a b WEIGHTS 2 3 |> out");
+  REQUIRE(std::holds_alternative<ParsedCommand>(zunion_pipe));
+  const auto &zunion_pipe_cmd = std::get<ParsedCommand>(zunion_pipe);
+  REQUIRE(zunion_pipe_cmd.type == CommandType::ZUnion);
+  REQUIRE(zunion_pipe_cmd.mutating);
+  REQUIRE(zunion_pipe_cmd.pipe_store_key.has_value());
+  REQUIRE(*zunion_pipe_cmd.pipe_store_key == "out");
 }
 
 TEST_CASE("Parser handles regular set command argument shapes") {
@@ -190,10 +193,13 @@ TEST_CASE("Parser handles regular set command argument shapes") {
   REQUIRE(std::holds_alternative<ParsedCommand>(sintercard));
   REQUIRE(std::get<ParsedCommand>(sintercard).type == CommandType::SInterCard);
 
-  auto sunionstore = parser.parse("SUNIONSTORE out users admins");
-  REQUIRE(std::holds_alternative<ParsedCommand>(sunionstore));
-  REQUIRE(std::get<ParsedCommand>(sunionstore).type ==
-          CommandType::SUnionStore);
+  auto sunion_pipe = parser.parse("SUNION users admins |> out");
+  REQUIRE(std::holds_alternative<ParsedCommand>(sunion_pipe));
+  const auto &sunion_pipe_cmd = std::get<ParsedCommand>(sunion_pipe);
+  REQUIRE(sunion_pipe_cmd.type == CommandType::SUnion);
+  REQUIRE(sunion_pipe_cmd.mutating);
+  REQUIRE(sunion_pipe_cmd.pipe_store_key.has_value());
+  REQUIRE(*sunion_pipe_cmd.pipe_store_key == "out");
 }
 
 TEST_CASE("Parser handles hash command argument shapes") {
@@ -265,4 +271,14 @@ TEST_CASE("Parser returns meaningful errors") {
   REQUIRE(std::holds_alternative<ParseError>(special_char_identifier));
   REQUIRE(std::get<ParseError>(special_char_identifier)
               .message.find("only letters and numbers") != std::string::npos);
+
+  auto bad_pipe_shape = parser.parse("GET key |>");
+  REQUIRE(std::holds_alternative<ParseError>(bad_pipe_shape));
+  REQUIRE(std::get<ParseError>(bad_pipe_shape).message.find("pipe suffix") !=
+          std::string::npos);
+
+  auto bad_pipe_destination = parser.parse("GET key |> \"out\"");
+  REQUIRE(std::holds_alternative<ParseError>(bad_pipe_destination));
+  REQUIRE(std::get<ParseError>(bad_pipe_destination)
+              .message.find("unquoted identifier") != std::string::npos);
 }

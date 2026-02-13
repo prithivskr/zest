@@ -65,8 +65,8 @@ TEST_CASE("WAL can record only mutating commands") {
   REQUIRE(register_builtin_commands(registry));
   CommandParser parser(registry);
 
-  const std::vector<std::string> inputs = {"SET z \"001\"", "GET z", "INCR z",
-                                           "DEL z", "CLEAR"};
+  const std::vector<std::string> inputs = {
+      "SET z \"001\"", "GET z", "GET z |> zcopy", "INCR z", "DEL z", "CLEAR"};
   for (const auto &line : inputs) {
     auto parse_result = parser.parse(line);
     REQUIRE(std::holds_alternative<ParsedCommand>(parse_result));
@@ -77,8 +77,8 @@ TEST_CASE("WAL can record only mutating commands") {
   }
 
   const auto lines = read_lines(wal->file_path());
-  REQUIRE(lines == std::vector<std::string>{"SET z \"001\"", "INCR z", "DEL z",
-                                            "CLEAR"});
+  REQUIRE(lines == std::vector<std::string>{"SET z \"001\"", "GET z |> zcopy",
+                                            "INCR z", "DEL z", "CLEAR"});
 
   std::error_code ec;
   std::filesystem::remove_all(wal_dir, ec);
@@ -102,6 +102,28 @@ TEST_CASE("REPLAY loads mutating commands from a wal file") {
   REQUIRE(replay_wal_file(wal_file, parser, store, error));
   REQUIRE(std::get<StringObject>(*store.query_get("z")).to_string() == "2");
   REQUIRE(std::get<StringObject>(*store.query_get("a")).to_string() == "hello");
+
+  std::filesystem::remove_all(wal_dir, ec);
+}
+
+TEST_CASE("REPLAY applies pipe storage commands from wal") {
+  const auto wal_dir = unique_temp_path();
+  std::error_code ec;
+  std::filesystem::create_directories(wal_dir, ec);
+  REQUIRE_FALSE(ec);
+
+  const auto wal_file = wal_dir / "pipe_replay.wal";
+  write_lines(wal_file, {"SET z \"001\"", "GET z |> snapshot"});
+
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+  std::string error;
+
+  REQUIRE(replay_wal_file(wal_file, parser, store, error));
+  REQUIRE(std::get<StringObject>(*store.query_get("snapshot")).to_string() ==
+          "001");
 
   std::filesystem::remove_all(wal_dir, ec);
 }
