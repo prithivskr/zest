@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+
 set(ZEST_PROTOBUF_CONFIG_MODE OFF)
 find_package(Protobuf CONFIG QUIET)
 if(Protobuf_FOUND)
@@ -78,6 +80,16 @@ add_executable(zest_cli
   src/main.cpp
 )
 target_link_libraries(zest_cli PRIVATE zest_lib)
+
+add_executable(zest_server
+  server.cpp
+)
+target_link_libraries(zest_server PRIVATE zest_proto Threads::Threads)
+
+add_executable(zest_client
+  client.cpp
+)
+target_link_libraries(zest_client PRIVATE zest_proto Threads::Threads)
 
 include(CTest)
 
