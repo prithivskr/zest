@@ -7,11 +7,11 @@
 
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <condition_variable>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -67,8 +67,7 @@ bool send_envelope(int fd, const zest::Envelope &message) {
     return false;
   }
 
-  const std::uint32_t size =
-      htonl(static_cast<std::uint32_t>(payload.size()));
+  const std::uint32_t size = htonl(static_cast<std::uint32_t>(payload.size()));
   if (!write_exact(fd, &size, sizeof(size))) {
     return false;
   }
@@ -84,7 +83,8 @@ IoStatus recv_envelope(int fd, zest::Envelope &message) {
 
   const std::uint32_t size = ntohl(net_size);
   std::string payload(size, '\0');
-  const IoStatus payload_status = read_exact(fd, payload.data(), payload.size());
+  const IoStatus payload_status =
+      read_exact(fd, payload.data(), payload.size());
   if (payload_status != IoStatus::kOk) {
     return payload_status;
   }
@@ -269,15 +269,15 @@ int main(int argc, char **argv) {
   }
 
   int reuse = 1;
-  if (::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse,
-                   sizeof(reuse)) < 0) {
+  if (::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) <
+      0) {
     std::cerr << "setsockopt(SO_REUSEADDR) failed: " << std::strerror(errno)
               << "\n";
     ::close(listen_fd);
     return 1;
   }
 
-  sockaddr_in address {};
+  sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_ANY);
   address.sin_port = htons(static_cast<std::uint16_t>(port));
@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
   ThreadPool pool(static_cast<std::size_t>(worker_count), handle_client);
 
   while (true) {
-    sockaddr_in client_address {};
+    sockaddr_in client_address{};
     socklen_t client_address_len = sizeof(client_address);
     const int client_fd =
         ::accept(listen_fd, reinterpret_cast<sockaddr *>(&client_address),

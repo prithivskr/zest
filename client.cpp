@@ -60,8 +60,7 @@ bool send_envelope(int fd, const zest::Envelope &message) {
     return false;
   }
 
-  const std::uint32_t size =
-      htonl(static_cast<std::uint32_t>(payload.size()));
+  const std::uint32_t size = htonl(static_cast<std::uint32_t>(payload.size()));
   if (!write_exact(fd, &size, sizeof(size))) {
     return false;
   }
@@ -77,7 +76,8 @@ IoStatus recv_envelope(int fd, zest::Envelope &message) {
 
   const std::uint32_t size = ntohl(net_size);
   std::string payload(size, '\0');
-  const IoStatus payload_status = read_exact(fd, payload.data(), payload.size());
+  const IoStatus payload_status =
+      read_exact(fd, payload.data(), payload.size());
   if (payload_status != IoStatus::kOk) {
     return payload_status;
   }
@@ -102,7 +102,7 @@ int parse_port_arg(const char *value, int fallback) {
 }
 
 int connect_to_server(const std::string &host, int port) {
-  addrinfo hints {};
+  addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
 
