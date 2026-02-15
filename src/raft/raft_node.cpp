@@ -16,9 +16,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <future>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <sstream>
 
 namespace {
@@ -170,6 +170,15 @@ bool RaftNode::start() {
     inbound_workers_.emplace_back([this]() { inbound_worker_loop(); });
   }
 
+  const std::size_t desired_outbound_workers =
+      std::max<std::size_t>(1, peers_.size());
+  const int outbound_worker_count =
+      static_cast<int>(std::min<std::size_t>(desired_outbound_workers, 32));
+  outbound_workers_.reserve(static_cast<std::size_t>(outbound_worker_count));
+  for (int i = 0; i < outbound_worker_count; ++i) {
+    outbound_workers_.emplace_back([this]() { outbound_worker_loop(); });
+  }
+
   accept_thread_ = std::thread([this]() { accept_loop(); });
   election_thread_ = std::thread([this]() { election_loop(); });
   heartbeat_thread_ = std::thread([this]() { heartbeat_loop(); });
@@ -203,6 +212,7 @@ void RaftNode::stop() {
   }
 
   inbound_cv_.notify_all();
+  outbound_cv_.notify_all();
 
   if (accept_thread_.joinable()) {
     accept_thread_.join();
@@ -221,11 +231,25 @@ void RaftNode::stop() {
   }
   inbound_workers_.clear();
 
+  for (auto &worker : outbound_workers_) {
+    if (worker.joinable()) {
+      worker.join();
+    }
+  }
+  outbound_workers_.clear();
+
   {
     std::lock_guard<std::mutex> lock(inbound_mutex_);
     while (!inbound_fds_.empty()) {
       ::close(inbound_fds_.front());
       inbound_fds_.pop();
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(outbound_mutex_);
+    while (!outbound_tasks_.empty()) {
+      outbound_tasks_.pop();
     }
   }
 
@@ -291,6 +315,42 @@ void RaftNode::inbound_worker_loop() {
 
     handle_connection(client_fd);
   }
+}
+
+void RaftNode::outbound_worker_loop() {
+  while (true) {
+    std::function<void()> task;
+    {
+      std::unique_lock<std::mutex> lock(outbound_mutex_);
+      outbound_cv_.wait(lock, [this]() {
+        return !running_.load() || !outbound_tasks_.empty();
+      });
+
+      if (!running_.load() && outbound_tasks_.empty()) {
+        return;
+      }
+
+      if (!outbound_tasks_.empty()) {
+        task = std::move(outbound_tasks_.front());
+        outbound_tasks_.pop();
+      }
+    }
+
+    if (task) {
+      task();
+    }
+  }
+}
+
+void RaftNode::schedule_outbound_task(std::function<void()> task) {
+  {
+    std::lock_guard<std::mutex> lock(outbound_mutex_);
+    if (!running_.load()) {
+      return;
+    }
+    outbound_tasks_.push(std::move(task));
+  }
+  outbound_cv_.notify_one();
 }
 
 void RaftNode::handle_connection(int client_fd) {
@@ -508,25 +568,75 @@ void RaftNode::start_election_round() {
     return;
   }
 
-  std::vector<std::future<VoteReply>> futures;
-  futures.reserve(peers_snapshot.size());
+  struct VoteCollector {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::queue<VoteReply> replies;
+    std::size_t completed = 0;
+    bool closed = false;
+  };
+
+  auto collector = std::make_shared<VoteCollector>();
+  const std::size_t total_requests = peers_snapshot.size();
   for (const auto &peer : peers_snapshot) {
-    futures.emplace_back(
-        std::async(std::launch::async, [this, peer, election_term]() {
-          return request_vote_from_peer(peer, election_term);
-        }));
+    schedule_outbound_task([this, peer, election_term, collector]() {
+      VoteReply reply = request_vote_from_peer(peer, election_term);
+      {
+        std::lock_guard<std::mutex> lock(collector->mutex);
+        ++collector->completed;
+        if (!collector->closed) {
+          collector->replies.push(std::move(reply));
+        }
+      }
+      collector->cv.notify_one();
+    });
   }
 
-  for (auto &future : futures) {
-    VoteReply reply = future.get();
+  auto close_collector = [&collector]() {
+    std::lock_guard<std::mutex> lock(collector->mutex);
+    collector->closed = true;
+  };
+
+  while (running_.load()) {
+    VoteReply reply;
+    bool has_reply = false;
+    std::size_t completed = 0;
+    {
+      std::unique_lock<std::mutex> lock(collector->mutex);
+      collector->cv.wait(lock, [this, &collector, total_requests]() {
+        return !running_.load() || !collector->replies.empty() ||
+               collector->completed >= total_requests;
+      });
+
+      if (!running_.load()) {
+        return;
+      }
+
+      if (!collector->replies.empty()) {
+        reply = std::move(collector->replies.front());
+        collector->replies.pop();
+        has_reply = true;
+      }
+      completed = collector->completed;
+    }
+
+    if (!has_reply) {
+      if (completed >= total_requests) {
+        break;
+      }
+      continue;
+    }
+
     bool became_leader = false;
     bool stepped_down = false;
+    bool election_stale = false;
     std::uint64_t new_term = 0;
     std::size_t votes = 0;
 
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       if (!running_.load()) {
+        close_collector();
         return;
       }
 
@@ -537,24 +647,31 @@ void RaftNode::start_election_round() {
       }
 
       if (role_ != Role::Candidate || current_term_ != election_term) {
-        continue;
-      }
+        election_stale = true;
+      } else {
+        if (reply.got_response && reply.vote_granted) {
+          votes_received_.insert(reply.peer_id);
+        }
 
-      if (reply.got_response && reply.vote_granted) {
-        votes_received_.insert(reply.peer_id);
-      }
-
-      votes = votes_received_.size();
-      if (votes >= majority) {
-        role_ = Role::Leader;
-        leader_id_ = node_id_;
-        became_leader = true;
+        votes = votes_received_.size();
+        if (votes >= majority) {
+          role_ = Role::Leader;
+          leader_id_ = node_id_;
+          became_leader = true;
+        }
       }
     }
 
     if (stepped_down) {
       log_line("Stepped down to follower due to higher term " +
                std::to_string(new_term));
+      close_collector();
+      return;
+    }
+
+    if (election_stale) {
+      close_collector();
+      return;
     }
 
     if (became_leader) {
@@ -562,53 +679,129 @@ void RaftNode::start_election_round() {
       out << "Won election term=" << election_term << " votes=" << votes << "/"
           << (peers_snapshot.size() + 1);
       log_line(out.str());
+      close_collector();
       send_heartbeat_round(election_term);
       return;
     }
   }
+
+  close_collector();
 }
 
 void RaftNode::send_heartbeat_round(std::uint64_t term) {
   std::vector<RaftPeer> peers_snapshot;
+  std::size_t majority = 1;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
       return;
     }
     peers_snapshot = peers_;
+    majority = (peers_snapshot.size() + 1) / 2 + 1;
   }
 
-  std::vector<std::future<HeartbeatReply>> futures;
-  futures.reserve(peers_snapshot.size());
+  if (majority <= 1) {
+    return;
+  }
+
+  struct HeartbeatCollector {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::queue<HeartbeatReply> replies;
+    std::size_t completed = 0;
+    bool closed = false;
+  };
+
+  auto collector = std::make_shared<HeartbeatCollector>();
+  const std::size_t total_requests = peers_snapshot.size();
   for (const auto &peer : peers_snapshot) {
-    futures.emplace_back(std::async(std::launch::async, [this, peer, term]() {
-      return send_heartbeat_to_peer(peer, term);
-    }));
+    schedule_outbound_task([this, peer, term, collector]() {
+      HeartbeatReply reply = send_heartbeat_to_peer(peer, term);
+      {
+        std::lock_guard<std::mutex> lock(collector->mutex);
+        ++collector->completed;
+        if (!collector->closed) {
+          collector->replies.push(std::move(reply));
+        }
+      }
+      collector->cv.notify_one();
+    });
   }
 
-  for (auto &future : futures) {
-    const HeartbeatReply reply = future.get();
-    if (!reply.got_response) {
+  auto close_collector = [&collector]() {
+    std::lock_guard<std::mutex> lock(collector->mutex);
+    collector->closed = true;
+  };
+
+  std::size_t successful_acks = 1;
+  while (running_.load()) {
+    HeartbeatReply reply;
+    bool has_reply = false;
+    std::size_t completed = 0;
+    {
+      std::unique_lock<std::mutex> lock(collector->mutex);
+      collector->cv.wait(lock, [this, &collector, total_requests]() {
+        return !running_.load() || !collector->replies.empty() ||
+               collector->completed >= total_requests;
+      });
+
+      if (!running_.load()) {
+        return;
+      }
+
+      if (!collector->replies.empty()) {
+        reply = std::move(collector->replies.front());
+        collector->replies.pop();
+        has_reply = true;
+      }
+      completed = collector->completed;
+    }
+
+    if (!has_reply) {
+      if (completed >= total_requests) {
+        break;
+      }
       continue;
     }
 
     bool stepped_down = false;
+    bool still_leader = true;
+    bool quorum_reached = false;
     std::uint64_t new_term = 0;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
-      if (reply.term > current_term_) {
+      if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
+        still_leader = false;
+      } else if (reply.got_response && reply.term > current_term_) {
         become_follower_locked(reply.term);
         stepped_down = true;
         new_term = current_term_;
+      } else if (reply.got_response && reply.success &&
+                 reply.term == current_term_) {
+        ++successful_acks;
+        quorum_reached = successful_acks >= majority;
       }
+    }
+
+    if (!still_leader) {
+      close_collector();
+      return;
     }
 
     if (stepped_down) {
       log_line("Stepped down to follower after heartbeat response with term " +
                std::to_string(new_term));
+      close_collector();
+      return;
+    }
+
+    if (quorum_reached) {
+      close_collector();
       return;
     }
   }
+
+  close_collector();
 }
 
 RaftNode::VoteReply RaftNode::request_vote_from_peer(const RaftPeer &peer,

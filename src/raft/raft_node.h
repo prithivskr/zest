@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -58,6 +59,8 @@ private:
 
   void accept_loop();
   void inbound_worker_loop();
+  void outbound_worker_loop();
+  void schedule_outbound_task(std::function<void()> task);
   void handle_connection(int client_fd);
 
   void election_loop();
@@ -88,12 +91,18 @@ private:
 
   std::thread accept_thread_;
   std::vector<std::thread> inbound_workers_;
+  std::vector<std::thread> outbound_workers_;
   std::thread election_thread_;
   std::thread heartbeat_thread_;
 
   mutable std::mutex inbound_mutex_;
   std::condition_variable inbound_cv_;
   std::queue<int> inbound_fds_;
+
+  mutable std::mutex outbound_mutex_;
+  std::condition_variable outbound_cv_;
+  std::queue<std::function<void()>> outbound_tasks_;
+
   std::mutex active_conn_mutex_;
   std::unordered_set<int> active_connections_;
 
