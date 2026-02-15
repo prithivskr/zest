@@ -91,6 +91,13 @@ add_executable(zest_client
 )
 target_link_libraries(zest_client PRIVATE zest_proto Threads::Threads)
 
+add_executable(zest_raft_node
+  src/raft/main.cpp
+  src/raft/raft_node.cpp
+)
+target_include_directories(zest_raft_node PRIVATE src)
+target_link_libraries(zest_raft_node PRIVATE zest_proto Threads::Threads)
+
 include(CTest)
 
 if(BUILD_TESTING)
