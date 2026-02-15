@@ -1,0 +1,110 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <random>
+#include <string>
+#include <thread>
+#include <unordered_set>
+#include <vector>
+
+struct RaftPeer {
+  std::string id;
+  std::string host;
+  int port = 0;
+};
+
+struct RaftTimingConfig {
+  int election_timeout_min_ms = 300;
+  int election_timeout_max_ms = 600;
+  int heartbeat_interval_ms = 120;
+  int rpc_timeout_ms = 250;
+  int inbound_worker_threads = 4;
+};
+
+class RaftNode {
+public:
+  RaftNode(std::string node_id, int listen_port, std::vector<RaftPeer> peers,
+           RaftTimingConfig timing);
+  ~RaftNode();
+
+  bool start();
+  void stop();
+
+  [[nodiscard]] const std::string &node_id() const { return node_id_; }
+  [[nodiscard]] int listen_port() const { return listen_port_; }
+
+private:
+  enum class Role { Follower, Candidate, Leader };
+
+  struct VoteReply {
+    std::string peer_id;
+    bool got_response = false;
+    bool vote_granted = false;
+    std::uint64_t term = 0;
+  };
+
+  struct HeartbeatReply {
+    std::string peer_id;
+    bool got_response = false;
+    bool success = false;
+    std::uint64_t term = 0;
+  };
+
+  void accept_loop();
+  void inbound_worker_loop();
+  void handle_connection(int client_fd);
+
+  void election_loop();
+  void heartbeat_loop();
+  void start_election_round();
+  void send_heartbeat_round(std::uint64_t term);
+
+  VoteReply request_vote_from_peer(const RaftPeer &peer, std::uint64_t term);
+  HeartbeatReply send_heartbeat_to_peer(const RaftPeer &peer,
+                                        std::uint64_t term);
+
+  void reset_election_deadline_locked();
+  void become_follower_locked(std::uint64_t new_term);
+  void log_line(const std::string &line);
+
+  std::optional<int> connect_to_peer(const RaftPeer &peer) const;
+  bool set_socket_timeouts(int fd) const;
+
+  const std::string node_id_;
+  const int listen_port_;
+  const std::vector<RaftPeer> peers_;
+  const RaftTimingConfig timing_;
+
+  int listen_fd_ = -1;
+
+  std::atomic<bool> running_{false};
+  std::atomic<std::uint64_t> next_request_id_{1};
+
+  std::thread accept_thread_;
+  std::vector<std::thread> inbound_workers_;
+  std::thread election_thread_;
+  std::thread heartbeat_thread_;
+
+  mutable std::mutex inbound_mutex_;
+  std::condition_variable inbound_cv_;
+  std::queue<int> inbound_fds_;
+  std::mutex active_conn_mutex_;
+  std::unordered_set<int> active_connections_;
+
+  mutable std::mutex state_mutex_;
+  Role role_ = Role::Follower;
+  std::uint64_t current_term_ = 0;
+  std::optional<std::string> voted_for_;
+  std::string leader_id_;
+  std::unordered_set<std::string> votes_received_;
+  std::chrono::steady_clock::time_point election_deadline_{};
+  std::mt19937 rng_;
+
+  mutable std::mutex log_mutex_;
+};
