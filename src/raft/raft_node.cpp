@@ -164,6 +164,8 @@ bool RaftNode::start() {
     reset_election_deadline_locked();
   }
 
+  initialize_peer_connections();
+
   const int worker_count = std::max(1, timing_.inbound_worker_threads);
   inbound_workers_.reserve(static_cast<std::size_t>(worker_count));
   for (int i = 0; i < worker_count; ++i) {
@@ -203,6 +205,8 @@ void RaftNode::stop() {
     ::close(listen_fd_);
     listen_fd_ = -1;
   }
+
+  close_peer_connections();
 
   {
     std::lock_guard<std::mutex> lock(active_conn_mutex_);
@@ -810,11 +814,6 @@ RaftNode::VoteReply RaftNode::request_vote_from_peer(const RaftPeer &peer,
   reply.peer_id = peer.id;
   reply.term = term;
 
-  auto fd = connect_to_peer(peer);
-  if (!fd.has_value()) {
-    return reply;
-  }
-
   zest::Envelope request;
   request.set_request_id(next_request_id_.fetch_add(1));
   request.set_from(node_id_);
@@ -826,17 +825,12 @@ RaftNode::VoteReply RaftNode::request_vote_from_peer(const RaftPeer &peer,
   body->set_last_log_term(0);
   body->set_pre_vote(false);
 
-  bool send_ok = send_envelope(*fd, request);
-  if (!send_ok) {
-    ::close(*fd);
+  zest::Envelope response;
+  if (!send_request_to_peer(peer, request, response)) {
     return reply;
   }
 
-  zest::Envelope response;
-  const IoStatus read_status = recv_envelope(*fd, response);
-  ::close(*fd);
-
-  if (read_status != IoStatus::kOk || !response.has_request_vote_resp()) {
+  if (!response.has_request_vote_resp()) {
     return reply;
   }
 
@@ -852,11 +846,6 @@ RaftNode::HeartbeatReply RaftNode::send_heartbeat_to_peer(const RaftPeer &peer,
   reply.peer_id = peer.id;
   reply.term = term;
 
-  auto fd = connect_to_peer(peer);
-  if (!fd.has_value()) {
-    return reply;
-  }
-
   zest::Envelope request;
   request.set_request_id(next_request_id_.fetch_add(1));
   request.set_from(node_id_);
@@ -868,17 +857,12 @@ RaftNode::HeartbeatReply RaftNode::send_heartbeat_to_peer(const RaftPeer &peer,
   body->set_prev_log_term(0);
   body->set_leader_commit(0);
 
-  bool send_ok = send_envelope(*fd, request);
-  if (!send_ok) {
-    ::close(*fd);
+  zest::Envelope response;
+  if (!send_request_to_peer(peer, request, response)) {
     return reply;
   }
 
-  zest::Envelope response;
-  const IoStatus read_status = recv_envelope(*fd, response);
-  ::close(*fd);
-
-  if (read_status != IoStatus::kOk || !response.has_append_entries_resp()) {
+  if (!response.has_append_entries_resp()) {
     return reply;
   }
 
@@ -886,6 +870,106 @@ RaftNode::HeartbeatReply RaftNode::send_heartbeat_to_peer(const RaftPeer &peer,
   reply.success = response.append_entries_resp().success();
   reply.term = response.append_entries_resp().term();
   return reply;
+}
+
+void RaftNode::initialize_peer_connections() {
+  std::lock_guard<std::mutex> lock(peer_connections_mutex_);
+  peer_connections_.clear();
+  for (const auto &peer : peers_) {
+    auto connection = std::make_shared<PersistentPeerConnection>();
+    connection->peer = peer;
+    peer_connections_.emplace(peer.id, std::move(connection));
+  }
+}
+
+void RaftNode::close_peer_connections() {
+  std::vector<std::shared_ptr<PersistentPeerConnection>> connections;
+  {
+    std::lock_guard<std::mutex> lock(peer_connections_mutex_);
+    connections.reserve(peer_connections_.size());
+    for (const auto &[_, connection] : peer_connections_) {
+      connections.push_back(connection);
+    }
+    peer_connections_.clear();
+  }
+
+  for (const auto &connection : connections) {
+    if (!connection) {
+      continue;
+    }
+    std::lock_guard<std::mutex> lock(connection->mutex);
+    close_peer_connection_locked(*connection);
+  }
+}
+
+std::shared_ptr<RaftNode::PersistentPeerConnection>
+RaftNode::get_peer_connection(const std::string &peer_id) const {
+  std::lock_guard<std::mutex> lock(peer_connections_mutex_);
+  const auto it = peer_connections_.find(peer_id);
+  if (it == peer_connections_.end()) {
+    return nullptr;
+  }
+  return it->second;
+}
+
+bool RaftNode::ensure_peer_connection_locked(
+    PersistentPeerConnection &connection) {
+  if (connection.fd >= 0) {
+    return true;
+  }
+
+  auto connected_fd = connect_to_peer(connection.peer);
+  if (!connected_fd.has_value()) {
+    return false;
+  }
+
+  connection.fd = *connected_fd;
+  return true;
+}
+
+void RaftNode::close_peer_connection_locked(
+    PersistentPeerConnection &connection) {
+  if (connection.fd < 0) {
+    return;
+  }
+
+  ::shutdown(connection.fd, SHUT_RDWR);
+  ::close(connection.fd);
+  connection.fd = -1;
+}
+
+bool RaftNode::send_request_to_peer(const RaftPeer &peer,
+                                    const zest::Envelope &request,
+                                    zest::Envelope &response) {
+  auto connection = get_peer_connection(peer.id);
+  if (!connection) {
+    return false;
+  }
+
+  std::lock_guard<std::mutex> lock(connection->mutex);
+  constexpr int kMaxAttempts = 2;
+  for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+    if (!running_.load()) {
+      return false;
+    }
+
+    if (!ensure_peer_connection_locked(*connection)) {
+      return false;
+    }
+
+    if (send_envelope(connection->fd, request)) {
+      response.Clear();
+      const IoStatus status = recv_envelope(connection->fd, response);
+      if (status == IoStatus::kOk &&
+          response.in_reply_to() == request.request_id()) {
+        return true;
+      }
+    }
+
+    close_peer_connection_locked(*connection);
+  }
+
+  return false;
 }
 
 void RaftNode::reset_election_deadline_locked() {

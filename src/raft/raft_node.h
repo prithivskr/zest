@@ -5,14 +5,20 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <queue>
 #include <random>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace zest {
+class Envelope;
+}
 
 struct RaftPeer {
   std::string id;
@@ -57,6 +63,12 @@ private:
     std::uint64_t term = 0;
   };
 
+  struct PersistentPeerConnection {
+    RaftPeer peer;
+    int fd = -1;
+    std::mutex mutex;
+  };
+
   void accept_loop();
   void inbound_worker_loop();
   void outbound_worker_loop();
@@ -71,10 +83,19 @@ private:
   VoteReply request_vote_from_peer(const RaftPeer &peer, std::uint64_t term);
   HeartbeatReply send_heartbeat_to_peer(const RaftPeer &peer,
                                         std::uint64_t term);
+  bool send_request_to_peer(const RaftPeer &peer, const zest::Envelope &request,
+                            zest::Envelope &response);
 
   void reset_election_deadline_locked();
   void become_follower_locked(std::uint64_t new_term);
   void log_line(const std::string &line);
+
+  void initialize_peer_connections();
+  void close_peer_connections();
+  std::shared_ptr<PersistentPeerConnection>
+  get_peer_connection(const std::string &peer_id) const;
+  bool ensure_peer_connection_locked(PersistentPeerConnection &connection);
+  void close_peer_connection_locked(PersistentPeerConnection &connection);
 
   std::optional<int> connect_to_peer(const RaftPeer &peer) const;
   bool set_socket_timeouts(int fd) const;
@@ -102,6 +123,10 @@ private:
   mutable std::mutex outbound_mutex_;
   std::condition_variable outbound_cv_;
   std::queue<std::function<void()>> outbound_tasks_;
+
+  mutable std::mutex peer_connections_mutex_;
+  std::unordered_map<std::string, std::shared_ptr<PersistentPeerConnection>>
+      peer_connections_;
 
   std::mutex active_conn_mutex_;
   std::unordered_set<int> active_connections_;
