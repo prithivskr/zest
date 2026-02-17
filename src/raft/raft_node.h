@@ -89,6 +89,11 @@ private:
   void reset_election_deadline_locked();
   void become_follower_locked(std::uint64_t new_term);
   void log_line(const std::string &line);
+  bool load_persistent_state_locked();
+  bool persist_state_locked(std::uint64_t term,
+                            const std::optional<std::string> &voted_for);
+  bool update_persistent_state_locked(std::uint64_t term,
+                                      std::optional<std::string> voted_for);
 
   void initialize_peer_connections();
   void close_peer_connections();
@@ -101,6 +106,7 @@ private:
   bool set_socket_timeouts(int fd) const;
 
   const std::string node_id_;
+  const std::string state_file_path_;
   const int listen_port_;
   const std::vector<RaftPeer> peers_;
   const RaftTimingConfig timing_;

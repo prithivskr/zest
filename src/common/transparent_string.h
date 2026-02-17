@@ -30,4 +30,4 @@ struct TransparentStringEqual {
   }
 };
 
-} // namespace zest
+}

@@ -11,15 +11,19 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <string_view>
 
 namespace {
 
@@ -98,12 +102,78 @@ IoStatus recv_envelope(int fd, zest::Envelope &message) {
   return IoStatus::kOk;
 }
 
+bool write_all_to_fd(int fd, const char *data, std::size_t length) {
+  std::size_t written = 0;
+  while (written < length) {
+    const ssize_t rc = ::write(fd, data + written, length - written);
+    if (rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    written += static_cast<std::size_t>(rc);
+  }
+  return true;
+}
+
+bool write_file_atomically(const std::string &path,
+                           const std::string &contents) {
+  const std::string temp_path = path + ".tmp";
+  const int fd = ::open(temp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0) {
+    return false;
+  }
+
+  bool ok = write_all_to_fd(fd, contents.data(), contents.size());
+  if (ok) {
+    ok = ::fsync(fd) == 0;
+  }
+
+  const int close_rc = ::close(fd);
+  if (close_rc < 0) {
+    ok = false;
+  }
+
+  if (!ok) {
+    ::unlink(temp_path.c_str());
+    return false;
+  }
+
+  if (::rename(temp_path.c_str(), path.c_str()) < 0) {
+    ::unlink(temp_path.c_str());
+    return false;
+  }
+
+  return true;
+}
+
+std::string sanitize_for_filename(std::string_view value) {
+  std::string result;
+  result.reserve(value.size());
+  for (const char c : value) {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    if (std::isalnum(uc) != 0 || c == '-' || c == '_') {
+      result.push_back(c);
+    } else {
+      result.push_back('_');
+    }
+  }
+
+  if (result.empty()) {
+    return "node";
+  }
+  return result;
+}
+
 } // namespace
 
 RaftNode::RaftNode(std::string node_id, int listen_port,
                    std::vector<RaftPeer> peers, RaftTimingConfig timing)
-    : node_id_(std::move(node_id)), listen_port_(listen_port),
-      peers_(std::move(peers)), timing_(timing),
+    : node_id_(std::move(node_id)),
+      state_file_path_("raft_state_" + sanitize_for_filename(node_id_) +
+                       ".txt"),
+      listen_port_(listen_port), peers_(std::move(peers)), timing_(timing),
       rng_(static_cast<std::uint32_t>(
           std::chrono::steady_clock::now().time_since_epoch().count() ^
           std::hash<std::string>{}(node_id_))) {}
@@ -157,10 +227,15 @@ bool RaftNode::start() {
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     role_ = Role::Follower;
-    current_term_ = 0;
-    voted_for_.reset();
     leader_id_.clear();
     votes_received_.clear();
+    if (!load_persistent_state_locked()) {
+      log_line("Failed to load persistent raft state from " + state_file_path_);
+      ::close(listen_fd);
+      listen_fd_ = -1;
+      running_.store(false);
+      return false;
+    }
     reset_election_deadline_locked();
   }
 
@@ -389,22 +464,41 @@ void RaftNode::handle_connection(int client_fd) {
       bool granted = false;
       std::uint64_t term_snapshot = 0;
       bool saw_higher_term = false;
+      bool persist_failed = false;
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (request.term() > current_term_) {
-          become_follower_locked(request.term());
-          saw_higher_term = true;
+          if (update_persistent_state_locked(request.term(), std::nullopt)) {
+            become_follower_locked(request.term());
+            saw_higher_term = true;
+          } else {
+            persist_failed = true;
+          }
         }
 
-        if (request.term() == current_term_) {
+        if (!persist_failed && request.term() == current_term_) {
           if (!voted_for_ || *voted_for_ == request.candidate_id()) {
-            granted = true;
-            voted_for_ = request.candidate_id();
-            reset_election_deadline_locked();
+            if (!voted_for_) {
+              if (update_persistent_state_locked(current_term_,
+                                                 request.candidate_id())) {
+                granted = true;
+                reset_election_deadline_locked();
+              } else {
+                persist_failed = true;
+              }
+            } else {
+              granted = true;
+              reset_election_deadline_locked();
+            }
           }
         }
 
         term_snapshot = current_term_;
+      }
+
+      if (persist_failed) {
+        log_line(
+            "Failed to persist vote/term state while handling RequestVote");
       }
 
       outbound.set_request_id(next_request_id_.fetch_add(1));
@@ -432,14 +526,19 @@ void RaftNode::handle_connection(int client_fd) {
       bool success = false;
       std::uint64_t term_snapshot = 0;
       bool stepped_down = false;
+      bool persist_failed = false;
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         if (request.term() > current_term_) {
-          become_follower_locked(request.term());
-          stepped_down = true;
+          if (update_persistent_state_locked(request.term(), std::nullopt)) {
+            become_follower_locked(request.term());
+            stepped_down = true;
+          } else {
+            persist_failed = true;
+          }
         }
 
-        if (request.term() == current_term_) {
+        if (!persist_failed && request.term() == current_term_) {
           if (role_ != Role::Follower) {
             role_ = Role::Follower;
             votes_received_.clear();
@@ -452,6 +551,10 @@ void RaftNode::handle_connection(int client_fd) {
         }
 
         term_snapshot = current_term_;
+      }
+
+      if (persist_failed) {
+        log_line("Failed to persist term state while handling AppendEntries");
       }
 
       outbound.set_request_id(next_request_id_.fetch_add(1));
@@ -533,22 +636,32 @@ void RaftNode::start_election_round() {
   std::uint64_t election_term = 0;
   std::vector<RaftPeer> peers_snapshot;
   std::size_t majority = 1;
+  bool persist_failed = false;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!running_.load()) {
       return;
     }
-    role_ = Role::Candidate;
-    ++current_term_;
-    voted_for_ = node_id_;
-    leader_id_.clear();
-    votes_received_.clear();
-    votes_received_.insert(node_id_);
-    reset_election_deadline_locked();
+    const std::uint64_t new_term = current_term_ + 1;
+    if (!update_persistent_state_locked(new_term, node_id_)) {
+      persist_failed = true;
+      reset_election_deadline_locked();
+    } else {
+      role_ = Role::Candidate;
+      leader_id_.clear();
+      votes_received_.clear();
+      votes_received_.insert(node_id_);
+      reset_election_deadline_locked();
 
-    election_term = current_term_;
-    peers_snapshot = peers_;
-    majority = (peers_snapshot.size() + 1) / 2 + 1;
+      election_term = current_term_;
+      peers_snapshot = peers_;
+      majority = (peers_snapshot.size() + 1) / 2 + 1;
+    }
+  }
+
+  if (persist_failed) {
+    log_line("Failed to persist new term/vote before starting election");
+    return;
   }
 
   {
@@ -634,6 +747,7 @@ void RaftNode::start_election_round() {
     bool became_leader = false;
     bool stepped_down = false;
     bool election_stale = false;
+    bool persist_failed = false;
     std::uint64_t new_term = 0;
     std::size_t votes = 0;
 
@@ -645,9 +759,13 @@ void RaftNode::start_election_round() {
       }
 
       if (reply.got_response && reply.term > current_term_) {
-        become_follower_locked(reply.term);
-        stepped_down = true;
-        new_term = current_term_;
+        if (update_persistent_state_locked(reply.term, std::nullopt)) {
+          become_follower_locked(reply.term);
+          stepped_down = true;
+          new_term = current_term_;
+        } else {
+          persist_failed = true;
+        }
       }
 
       if (role_ != Role::Candidate || current_term_ != election_term) {
@@ -669,6 +787,12 @@ void RaftNode::start_election_round() {
     if (stepped_down) {
       log_line("Stepped down to follower due to higher term " +
                std::to_string(new_term));
+      close_collector();
+      return;
+    }
+
+    if (persist_failed) {
+      log_line("Failed to persist higher term from RequestVote response");
       close_collector();
       return;
     }
@@ -771,15 +895,20 @@ void RaftNode::send_heartbeat_round(std::uint64_t term) {
     bool stepped_down = false;
     bool still_leader = true;
     bool quorum_reached = false;
+    bool persist_failed = false;
     std::uint64_t new_term = 0;
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
         still_leader = false;
       } else if (reply.got_response && reply.term > current_term_) {
-        become_follower_locked(reply.term);
-        stepped_down = true;
-        new_term = current_term_;
+        if (update_persistent_state_locked(reply.term, std::nullopt)) {
+          become_follower_locked(reply.term);
+          stepped_down = true;
+          new_term = current_term_;
+        } else {
+          persist_failed = true;
+        }
       } else if (reply.got_response && reply.success &&
                  reply.term == current_term_) {
         ++successful_acks;
@@ -795,6 +924,12 @@ void RaftNode::send_heartbeat_round(std::uint64_t term) {
     if (stepped_down) {
       log_line("Stepped down to follower after heartbeat response with term " +
                std::to_string(new_term));
+      close_collector();
+      return;
+    }
+
+    if (persist_failed) {
+      log_line("Failed to persist higher term from heartbeat response");
       close_collector();
       return;
     }
@@ -970,6 +1105,64 @@ bool RaftNode::send_request_to_peer(const RaftPeer &peer,
   }
 
   return false;
+}
+
+bool RaftNode::load_persistent_state_locked() {
+  std::ifstream in(state_file_path_);
+  if (!in.is_open()) {
+    if (!std::filesystem::exists(state_file_path_)) {
+      current_term_ = 0;
+      voted_for_.reset();
+      return true;
+    }
+    return false;
+  }
+
+  std::uint64_t persisted_term = 0;
+  int has_vote = 0;
+  if (!(in >> persisted_term) || !(in >> has_vote)) {
+    return false;
+  }
+
+  std::string ignored;
+  std::getline(in, ignored);
+
+  std::optional<std::string> persisted_vote = std::nullopt;
+  if (has_vote != 0) {
+    std::string vote;
+    if (!std::getline(in, vote) || vote.empty()) {
+      return false;
+    }
+    persisted_vote = std::move(vote);
+  }
+
+  current_term_ = persisted_term;
+  voted_for_ = std::move(persisted_vote);
+  return true;
+}
+
+bool RaftNode::persist_state_locked(
+    std::uint64_t term, const std::optional<std::string> &voted_for) {
+  std::ostringstream contents;
+  contents << term << "\n";
+  if (voted_for) {
+    contents << 1 << "\n" << *voted_for << "\n";
+  } else {
+    contents << 0 << "\n";
+  }
+
+  return write_file_atomically(state_file_path_, contents.str());
+}
+
+bool RaftNode::update_persistent_state_locked(
+    std::uint64_t term, std::optional<std::string> voted_for) {
+  if (!persist_state_locked(term, voted_for)) {
+    return false;
+  }
+
+  current_term_ = term;
+  voted_for_ = std::move(voted_for);
+  return true;
 }
 
 void RaftNode::reset_election_deadline_locked() {
