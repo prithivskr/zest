@@ -17,8 +17,9 @@
 #include <vector>
 
 namespace zest {
+class ClientResponse;
 class Envelope;
-}
+} // namespace zest
 
 struct RaftPeer {
   std::string id;
@@ -56,11 +57,19 @@ private:
     std::uint64_t term = 0;
   };
 
-  struct HeartbeatReply {
+  struct AppendReply {
     std::string peer_id;
     bool got_response = false;
     bool success = false;
     std::uint64_t term = 0;
+    std::uint64_t match_index = 0;
+    std::uint64_t conflict_term = 0;
+    std::uint64_t conflict_index = 0;
+  };
+
+  struct LogRecord {
+    std::uint64_t term = 0;
+    std::string command;
   };
 
   struct PersistentPeerConnection {
@@ -72,6 +81,7 @@ private:
   void accept_loop();
   void inbound_worker_loop();
   void outbound_worker_loop();
+  void apply_loop();
   void schedule_outbound_task(std::function<void()> task);
   void handle_connection(int client_fd);
 
@@ -81,10 +91,23 @@ private:
   void send_heartbeat_round(std::uint64_t term);
 
   VoteReply request_vote_from_peer(const RaftPeer &peer, std::uint64_t term);
-  HeartbeatReply send_heartbeat_to_peer(const RaftPeer &peer,
-                                        std::uint64_t term);
+  AppendReply send_append_entries_to_peer(const RaftPeer &peer,
+                                          std::uint64_t term);
   bool send_request_to_peer(const RaftPeer &peer, const zest::Envelope &request,
                             zest::Envelope &response);
+
+  std::size_t quorum_size() const;
+  std::uint64_t last_log_index_locked() const;
+  std::uint64_t last_log_term_locked() const;
+  std::uint64_t log_term_at_locked(std::uint64_t index) const;
+  bool is_candidate_log_up_to_date_locked(std::uint64_t candidate_last_index,
+                                          std::uint64_t candidate_last_term)
+      const;
+  void initialize_leader_replication_state_locked();
+  void maybe_advance_commit_index_locked();
+
+  bool apply_command_locked(const std::string &command_bytes);
+  bool rebuild_state_machine_locked();
 
   void reset_election_deadline_locked();
   void become_follower_locked(std::uint64_t new_term);
@@ -94,6 +117,12 @@ private:
                             const std::optional<std::string> &voted_for);
   bool update_persistent_state_locked(std::uint64_t term,
                                       std::optional<std::string> voted_for);
+
+  bool load_persistent_log_locked();
+  bool persist_log_entries_locked(const std::vector<LogRecord> &entries);
+  bool persist_current_log_locked();
+  bool load_persistent_commit_locked();
+  bool persist_commit_locked();
 
   void initialize_peer_connections();
   void close_peer_connections();
@@ -107,6 +136,8 @@ private:
 
   const std::string node_id_;
   const std::string state_file_path_;
+  const std::string log_file_path_;
+  const std::string commit_file_path_;
   const int listen_port_;
   const std::vector<RaftPeer> peers_;
   const RaftTimingConfig timing_;
@@ -121,6 +152,7 @@ private:
   std::vector<std::thread> outbound_workers_;
   std::thread election_thread_;
   std::thread heartbeat_thread_;
+  std::thread apply_thread_;
 
   mutable std::mutex inbound_mutex_;
   std::condition_variable inbound_cv_;
@@ -138,11 +170,24 @@ private:
   std::unordered_set<int> active_connections_;
 
   mutable std::mutex state_mutex_;
+  std::condition_variable state_cv_;
+  std::mutex replication_mutex_;
+
   Role role_ = Role::Follower;
   std::uint64_t current_term_ = 0;
   std::optional<std::string> voted_for_;
   std::string leader_id_;
   std::unordered_set<std::string> votes_received_;
+
+  std::vector<LogRecord> log_entries_;
+  std::uint64_t commit_index_ = 0;
+  std::uint64_t last_applied_ = 0;
+
+  std::unordered_map<std::string, std::uint64_t> next_index_by_peer_;
+  std::unordered_map<std::string, std::uint64_t> match_index_by_peer_;
+
+  std::unordered_map<std::string, std::string> kv_state_;
+
   std::chrono::steady_clock::time_point election_deadline_{};
   std::mt19937 rng_;
 
