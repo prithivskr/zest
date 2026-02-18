@@ -762,6 +762,115 @@ void RaftNode::handle_connection(int client_fd) {
             << " transitioned_to_follower=true";
         log_line(out.str());
       }
+    } else if (inbound.has_client_put() || inbound.has_client_del()) {
+      should_reply = true;
+      auto *response = outbound.mutable_client_resp();
+      response->set_ok(false);
+      response->set_error(zest::CLIENT_ERROR_INTERNAL);
+
+      zest::Command command;
+      if (inbound.has_client_put()) {
+        const auto &request = inbound.client_put();
+        command.set_type(zest::COMMAND_PUT);
+        command.set_client_id(request.client_id());
+        command.set_seq_num(request.seq_num());
+        command.set_key(request.key());
+        command.set_value(request.value());
+      } else {
+        const auto &request = inbound.client_del();
+        command.set_type(zest::COMMAND_DELETE);
+        command.set_client_id(request.client_id());
+        command.set_seq_num(request.seq_num());
+        command.set_key(request.key());
+      }
+
+      std::string command_bytes;
+      if (!command.SerializeToString(&command_bytes)) {
+        response->set_error_msg("failed to serialize command");
+      } else {
+        std::uint64_t term_snapshot = 0;
+        std::uint64_t entry_index = 0;
+        LocalAppendResult append_result = LocalAppendResult::kNotLeader;
+        {
+          std::lock_guard<std::mutex> lock(state_mutex_);
+          term_snapshot = current_term_;
+          append_result = append_local_entry_locked(command_bytes,
+                                                    term_snapshot, entry_index);
+          if (append_result == LocalAppendResult::kNotLeader) {
+            response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
+            response->set_error_msg("not leader");
+            fill_leader_hint_locked(*response);
+          }
+        }
+
+        if (append_result == LocalAppendResult::kPersistFailed) {
+          response->set_error(zest::CLIENT_ERROR_INTERNAL);
+          response->set_error_msg("failed to persist log entry");
+        } else if (append_result == LocalAppendResult::kOk) {
+          const int timeout_ms =
+              std::max({timing_.rpc_timeout_ms * 6,
+                        timing_.heartbeat_interval_ms * 6, 1000});
+          const auto timeout = std::chrono::milliseconds(timeout_ms);
+
+          const bool committed =
+              wait_for_commit_or_step_down(term_snapshot, entry_index, timeout);
+          if (!committed) {
+            bool still_leader = false;
+            {
+              std::lock_guard<std::mutex> lock(state_mutex_);
+              still_leader =
+                  role_ == Role::Leader && current_term_ == term_snapshot;
+              if (!still_leader) {
+                response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
+                response->set_error_msg("not leader");
+                fill_leader_hint_locked(*response);
+              }
+            }
+
+            if (still_leader) {
+              response->set_error(zest::CLIENT_ERROR_TIMEOUT);
+              response->set_error_msg("timed out waiting for commit");
+            }
+          } else {
+            const bool applied = wait_for_apply(entry_index, timeout);
+            if (!applied) {
+              response->set_error(zest::CLIENT_ERROR_TIMEOUT);
+              response->set_error_msg("timed out waiting for apply");
+            } else {
+              response->set_ok(true);
+              response->set_error(zest::CLIENT_ERROR_NONE);
+              response->set_error_msg("");
+              response->set_value("OK");
+            }
+          }
+        }
+      }
+    } else if (inbound.has_client_get()) {
+      should_reply = true;
+      auto *response = outbound.mutable_client_resp();
+      response->set_ok(false);
+      response->set_error(zest::CLIENT_ERROR_INTERNAL);
+
+      const std::string key = inbound.client_get().key();
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (role_ != Role::Leader) {
+          response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
+          response->set_error_msg("not leader");
+          fill_leader_hint_locked(*response);
+        } else {
+          const auto it = kv_state_.find(key);
+          if (it == kv_state_.end()) {
+            response->set_error(zest::CLIENT_ERROR_KEY_NOT_FOUND);
+            response->set_error_msg("key not found");
+          } else {
+            response->set_ok(true);
+            response->set_error(zest::CLIENT_ERROR_NONE);
+            response->set_error_msg("");
+            response->set_value(it->second);
+          }
+        }
+      }
     }
 
     if (should_reply && !send_envelope(client_fd, outbound)) {
@@ -1461,6 +1570,97 @@ void RaftNode::maybe_advance_commit_index_locked() {
   }
 }
 
+RaftNode::LocalAppendResult
+RaftNode::append_local_entry_locked(const std::string &command_bytes,
+                                    std::uint64_t expected_term,
+                                    std::uint64_t &new_index) {
+  if (role_ != Role::Leader || current_term_ != expected_term) {
+    return LocalAppendResult::kNotLeader;
+  }
+
+  std::vector<LogRecord> candidate_log = log_entries_;
+  LogRecord record;
+  record.term = current_term_;
+  record.command = command_bytes;
+  candidate_log.push_back(std::move(record));
+
+  if (!persist_log_entries_locked(candidate_log)) {
+    return LocalAppendResult::kPersistFailed;
+  }
+
+  log_entries_.swap(candidate_log);
+  new_index = last_log_index_locked();
+  maybe_advance_commit_index_locked();
+  return LocalAppendResult::kOk;
+}
+
+bool RaftNode::wait_for_commit_or_step_down(std::uint64_t term,
+                                            std::uint64_t index,
+                                            std::chrono::milliseconds timeout) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+
+  while (running_.load()) {
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (role_ != Role::Leader || current_term_ != term) {
+        return false;
+      }
+      if (commit_index_ >= index) {
+        return true;
+      }
+    }
+
+    send_heartbeat_round(term);
+
+    std::unique_lock<std::mutex> lock(state_mutex_);
+    if (role_ != Role::Leader || current_term_ != term) {
+      return false;
+    }
+    if (commit_index_ >= index) {
+      return true;
+    }
+
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+
+    state_cv_.wait_until(lock, deadline, [this, term, index]() {
+      return !running_.load() || role_ != Role::Leader ||
+             current_term_ != term || commit_index_ >= index;
+    });
+
+    if (commit_index_ >= index) {
+      return true;
+    }
+    if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
+      return false;
+    }
+
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+bool RaftNode::wait_for_apply(std::uint64_t index,
+                              std::chrono::milliseconds timeout) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  std::unique_lock<std::mutex> lock(state_mutex_);
+  while (running_.load() && last_applied_ < index) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+
+    state_cv_.wait_until(lock, deadline, [this, index]() {
+      return !running_.load() || last_applied_ >= index;
+    });
+  }
+
+  return last_applied_ >= index;
+}
+
 bool RaftNode::apply_command_locked(const std::string &command_bytes) {
   zest::Command command;
   if (!command.ParseFromString(command_bytes)) {
@@ -1500,6 +1700,27 @@ bool RaftNode::rebuild_state_machine_locked() {
   }
 
   return true;
+}
+
+void RaftNode::fill_leader_hint_locked(zest::ClientResponse &response) const {
+  if (leader_id_.empty()) {
+    return;
+  }
+
+  auto *hint = response.mutable_leader_hint();
+  hint->set_leader_id(leader_id_);
+
+  if (leader_id_ == node_id_) {
+    hint->set_leader_addr("127.0.0.1:" + std::to_string(listen_port_));
+    return;
+  }
+
+  for (const auto &peer : peers_) {
+    if (peer.id == leader_id_) {
+      hint->set_leader_addr(peer.host + ":" + std::to_string(peer.port));
+      return;
+    }
+  }
 }
 
 bool RaftNode::load_persistent_state_locked() {

@@ -49,6 +49,7 @@ public:
 
 private:
   enum class Role { Follower, Candidate, Leader };
+  enum class LocalAppendResult { kOk, kNotLeader, kPersistFailed };
 
   struct VoteReply {
     std::string peer_id;
@@ -106,8 +107,16 @@ private:
   void initialize_leader_replication_state_locked();
   void maybe_advance_commit_index_locked();
 
+  LocalAppendResult append_local_entry_locked(const std::string &command_bytes,
+                                              std::uint64_t expected_term,
+                                              std::uint64_t &new_index);
+  bool wait_for_commit_or_step_down(std::uint64_t term, std::uint64_t index,
+                                    std::chrono::milliseconds timeout);
+  bool wait_for_apply(std::uint64_t index, std::chrono::milliseconds timeout);
+
   bool apply_command_locked(const std::string &command_bytes);
   bool rebuild_state_machine_locked();
+  void fill_leader_hint_locked(zest::ClientResponse &response) const;
 
   void reset_election_deadline_locked();
   void become_follower_locked(std::uint64_t new_term);
