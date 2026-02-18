@@ -20,6 +20,7 @@ message Envelope {
     ClientGet      client_get   = 11;
     ClientDelete   client_del   = 12;
     ClientResponse client_resp  = 13;
+    ClientCommand  client_cmd   = 14;
   }
 }
 
@@ -112,6 +113,12 @@ message ClientDelete {
   string client_id = 1;
   uint64 seq_num   = 2;
   string key       = 3;
+}
+
+message ClientCommand {
+  string client_id = 1;
+  uint64 seq_num   = 2;
+  string command   = 3;
 }
 
 enum ClientError {

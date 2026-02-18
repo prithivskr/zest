@@ -342,6 +342,37 @@ struct ClientDeleteDefaultTypeInternal {
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ClientDeleteDefaultTypeInternal _ClientDelete_default_instance_;
 
+inline constexpr ClientCommand::Impl_::Impl_(
+    ::_pbi::ConstantInitialized) noexcept
+      : _cached_size_{0},
+        client_id_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        command_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        seq_num_{::uint64_t{0u}} {}
+
+template <typename>
+PROTOBUF_CONSTEXPR ClientCommand::ClientCommand(::_pbi::ConstantInitialized)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(ClientCommand_class_data_.base()),
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(),
+#endif  // PROTOBUF_CUSTOM_VTABLE
+      _impl_(::_pbi::ConstantInitialized()) {
+}
+struct ClientCommandDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR ClientCommandDefaultTypeInternal() : _instance(::_pbi::ConstantInitialized{}) {}
+  ~ClientCommandDefaultTypeInternal() {}
+  union {
+    ClientCommand _instance;
+  };
+};
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 ClientCommandDefaultTypeInternal _ClientCommand_default_instance_;
+
 inline constexpr AppendEntriesResponse::Impl_::Impl_(
     ::_pbi::ConstantInitialized) noexcept
       : _cached_size_{0},
@@ -483,7 +514,7 @@ const ::uint32_t
         0x085, // bitmap
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_._has_bits_),
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_._oneof_case_[0]),
-        19, // hasbit index offset
+        20, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.request_id_),
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.in_reply_to_),
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.from_),
@@ -499,10 +530,12 @@ const ::uint32_t
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.body_),
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.body_),
         PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.body_),
+        PROTOBUF_FIELD_OFFSET(::zest::Envelope, _impl_.body_),
         2,
         3,
         0,
         1,
+        ~0u,
         ~0u,
         ~0u,
         ~0u,
@@ -647,6 +680,15 @@ const ::uint32_t
         2,
         1,
         0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::zest::ClientCommand, _impl_._has_bits_),
+        6, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::zest::ClientCommand, _impl_.client_id_),
+        PROTOBUF_FIELD_OFFSET(::zest::ClientCommand, _impl_.seq_num_),
+        PROTOBUF_FIELD_OFFSET(::zest::ClientCommand, _impl_.command_),
+        0,
+        2,
+        1,
+        0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::zest::LeaderHint, _impl_._has_bits_),
         5, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::zest::LeaderHint, _impl_.leader_id_),
@@ -671,19 +713,20 @@ const ::uint32_t
 static const ::_pbi::MigrationSchema
     schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
         {0, sizeof(::zest::Envelope)},
-        {33, sizeof(::zest::RequestVote)},
-        {46, sizeof(::zest::RequestVoteResponse)},
-        {57, sizeof(::zest::LogEntry)},
-        {66, sizeof(::zest::AppendEntries)},
-        {81, sizeof(::zest::AppendEntriesResponse)},
-        {96, sizeof(::zest::InstallSnapshot)},
-        {113, sizeof(::zest::InstallSnapshotResponse)},
-        {124, sizeof(::zest::Command)},
-        {137, sizeof(::zest::ClientPut)},
-        {148, sizeof(::zest::ClientGet)},
-        {157, sizeof(::zest::ClientDelete)},
-        {166, sizeof(::zest::LeaderHint)},
-        {173, sizeof(::zest::ClientResponse)},
+        {35, sizeof(::zest::RequestVote)},
+        {48, sizeof(::zest::RequestVoteResponse)},
+        {59, sizeof(::zest::LogEntry)},
+        {68, sizeof(::zest::AppendEntries)},
+        {83, sizeof(::zest::AppendEntriesResponse)},
+        {98, sizeof(::zest::InstallSnapshot)},
+        {115, sizeof(::zest::InstallSnapshotResponse)},
+        {126, sizeof(::zest::Command)},
+        {139, sizeof(::zest::ClientPut)},
+        {150, sizeof(::zest::ClientGet)},
+        {159, sizeof(::zest::ClientDelete)},
+        {168, sizeof(::zest::ClientCommand)},
+        {177, sizeof(::zest::LeaderHint)},
+        {184, sizeof(::zest::ClientResponse)},
 };
 static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
     &::zest::_Envelope_default_instance_._instance,
@@ -698,12 +741,13 @@ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
     &::zest::_ClientPut_default_instance_._instance,
     &::zest::_ClientGet_default_instance_._instance,
     &::zest::_ClientDelete_default_instance_._instance,
+    &::zest::_ClientCommand_default_instance_._instance,
     &::zest::_LeaderHint_default_instance_._instance,
     &::zest::_ClientResponse_default_instance_._instance,
 };
 const char descriptor_table_protodef_messages_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
-    "\n\016messages.proto\022\004zest\"\273\004\n\010Envelope\022\022\n\nr"
+    "\n\016messages.proto\022\004zest\"\346\004\n\010Envelope\022\022\n\nr"
     "equest_id\030d \001(\004\022\023\n\013in_reply_to\030e \001(\004\022\014\n\004"
     "from\030f \001(\t\022\n\n\002to\030g \001(\t\022)\n\014request_vote\030\001"
     " \001(\0132\021.zest.RequestVoteH\000\0226\n\021request_vot"
@@ -717,59 +761,62 @@ const char descriptor_table_protodef_messages_2eproto[] ABSL_ATTRIBUTE_SECTION_V
     "\001(\0132\017.zest.ClientPutH\000\022%\n\nclient_get\030\013 \001"
     "(\0132\017.zest.ClientGetH\000\022(\n\nclient_del\030\014 \001("
     "\0132\022.zest.ClientDeleteH\000\022+\n\013client_resp\030\r"
-    " \001(\0132\024.zest.ClientResponseH\000B\006\n\004body\"r\n\013"
-    "RequestVote\022\014\n\004term\030\001 \001(\004\022\024\n\014candidate_i"
-    "d\030\002 \001(\t\022\026\n\016last_log_index\030\003 \001(\004\022\025\n\rlast_"
-    "log_term\030\004 \001(\004\022\020\n\010pre_vote\030\005 \001(\010\"]\n\023Requ"
-    "estVoteResponse\022\014\n\004term\030\001 \001(\004\022\024\n\014vote_gr"
-    "anted\030\002 \001(\010\022\020\n\010pre_vote\030\003 \001(\010\022\020\n\010voter_i"
-    "d\030\004 \001(\t\"8\n\010LogEntry\022\r\n\005index\030\001 \001(\004\022\014\n\004te"
-    "rm\030\002 \001(\004\022\017\n\007command\030\003 \001(\014\"\227\001\n\rAppendEntr"
-    "ies\022\014\n\004term\030\001 \001(\004\022\021\n\tleader_id\030\002 \001(\t\022\026\n\016"
-    "prev_log_index\030\003 \001(\004\022\025\n\rprev_log_term\030\004 "
-    "\001(\004\022\037\n\007entries\030\005 \003(\0132\016.zest.LogEntry\022\025\n\r"
-    "leader_commit\030\006 \001(\004\"\217\001\n\025AppendEntriesRes"
-    "ponse\022\014\n\004term\030\001 \001(\004\022\017\n\007success\030\002 \001(\010\022\023\n\013"
-    "match_index\030\003 \001(\004\022\025\n\rconflict_term\030\004 \001(\004"
-    "\022\026\n\016conflict_index\030\005 \001(\004\022\023\n\013follower_id\030"
-    "\006 \001(\t\"\227\001\n\017InstallSnapshot\022\014\n\004term\030\001 \001(\004\022"
-    "\021\n\tleader_id\030\002 \001(\t\022\033\n\023last_included_inde"
-    "x\030\003 \001(\004\022\032\n\022last_included_term\030\004 \001(\004\022\016\n\006o"
-    "ffset\030\005 \001(\004\022\014\n\004data\030\006 \001(\014\022\014\n\004done\030\007 \001(\010\""
-    "]\n\027InstallSnapshotResponse\022\014\n\004term\030\001 \001(\004"
-    "\022\016\n\006offset\030\002 \001(\004\022\017\n\007success\030\003 \001(\010\022\023\n\013fol"
-    "lower_id\030\004 \001(\t\"j\n\007Command\022\037\n\004type\030\001 \001(\0162"
-    "\021.zest.CommandType\022\013\n\003key\030\002 \001(\t\022\r\n\005value"
-    "\030\003 \001(\014\022\021\n\tclient_id\030\004 \001(\t\022\017\n\007seq_num\030\005 \001"
-    "(\004\"K\n\tClientPut\022\021\n\tclient_id\030\001 \001(\t\022\017\n\007se"
-    "q_num\030\002 \001(\004\022\013\n\003key\030\003 \001(\t\022\r\n\005value\030\004 \001(\014\""
-    "<\n\tClientGet\022\021\n\tclient_id\030\001 \001(\t\022\017\n\007seq_n"
-    "um\030\002 \001(\004\022\013\n\003key\030\003 \001(\t\"\?\n\014ClientDelete\022\021\n"
-    "\tclient_id\030\001 \001(\t\022\017\n\007seq_num\030\002 \001(\004\022\013\n\003key"
-    "\030\003 \001(\t\"4\n\nLeaderHint\022\021\n\tleader_id\030\001 \001(\t\022"
-    "\023\n\013leader_addr\030\002 \001(\t\"\207\001\n\016ClientResponse\022"
-    "\n\n\002ok\030\001 \001(\010\022\r\n\005value\030\002 \001(\014\022 \n\005error\030\003 \001("
-    "\0162\021.zest.ClientError\022\021\n\terror_msg\030\004 \001(\t\022"
-    "%\n\013leader_hint\030\005 \001(\0132\020.zest.LeaderHint*Y"
-    "\n\013CommandType\022\023\n\017COMMAND_UNKNOWN\020\000\022\017\n\013CO"
-    "MMAND_PUT\020\001\022\022\n\016COMMAND_DELETE\020\002\022\020\n\014COMMA"
-    "ND_NOOP\020\003*\226\001\n\013ClientError\022\025\n\021CLIENT_ERRO"
-    "R_NONE\020\000\022\033\n\027CLIENT_ERROR_NOT_LEADER\020\001\022\036\n"
-    "\032CLIENT_ERROR_KEY_NOT_FOUND\020\002\022\030\n\024CLIENT_"
-    "ERROR_TIMEOUT\020\003\022\031\n\025CLIENT_ERROR_INTERNAL"
-    "\020\004b\006proto3"
+    " \001(\0132\024.zest.ClientResponseH\000\022)\n\nclient_c"
+    "md\030\016 \001(\0132\023.zest.ClientCommandH\000B\006\n\004body\""
+    "r\n\013RequestVote\022\014\n\004term\030\001 \001(\004\022\024\n\014candidat"
+    "e_id\030\002 \001(\t\022\026\n\016last_log_index\030\003 \001(\004\022\025\n\rla"
+    "st_log_term\030\004 \001(\004\022\020\n\010pre_vote\030\005 \001(\010\"]\n\023R"
+    "equestVoteResponse\022\014\n\004term\030\001 \001(\004\022\024\n\014vote"
+    "_granted\030\002 \001(\010\022\020\n\010pre_vote\030\003 \001(\010\022\020\n\010vote"
+    "r_id\030\004 \001(\t\"8\n\010LogEntry\022\r\n\005index\030\001 \001(\004\022\014\n"
+    "\004term\030\002 \001(\004\022\017\n\007command\030\003 \001(\014\"\227\001\n\rAppendE"
+    "ntries\022\014\n\004term\030\001 \001(\004\022\021\n\tleader_id\030\002 \001(\t\022"
+    "\026\n\016prev_log_index\030\003 \001(\004\022\025\n\rprev_log_term"
+    "\030\004 \001(\004\022\037\n\007entries\030\005 \003(\0132\016.zest.LogEntry\022"
+    "\025\n\rleader_commit\030\006 \001(\004\"\217\001\n\025AppendEntries"
+    "Response\022\014\n\004term\030\001 \001(\004\022\017\n\007success\030\002 \001(\010\022"
+    "\023\n\013match_index\030\003 \001(\004\022\025\n\rconflict_term\030\004 "
+    "\001(\004\022\026\n\016conflict_index\030\005 \001(\004\022\023\n\013follower_"
+    "id\030\006 \001(\t\"\227\001\n\017InstallSnapshot\022\014\n\004term\030\001 \001"
+    "(\004\022\021\n\tleader_id\030\002 \001(\t\022\033\n\023last_included_i"
+    "ndex\030\003 \001(\004\022\032\n\022last_included_term\030\004 \001(\004\022\016"
+    "\n\006offset\030\005 \001(\004\022\014\n\004data\030\006 \001(\014\022\014\n\004done\030\007 \001"
+    "(\010\"]\n\027InstallSnapshotResponse\022\014\n\004term\030\001 "
+    "\001(\004\022\016\n\006offset\030\002 \001(\004\022\017\n\007success\030\003 \001(\010\022\023\n\013"
+    "follower_id\030\004 \001(\t\"j\n\007Command\022\037\n\004type\030\001 \001"
+    "(\0162\021.zest.CommandType\022\013\n\003key\030\002 \001(\t\022\r\n\005va"
+    "lue\030\003 \001(\014\022\021\n\tclient_id\030\004 \001(\t\022\017\n\007seq_num\030"
+    "\005 \001(\004\"K\n\tClientPut\022\021\n\tclient_id\030\001 \001(\t\022\017\n"
+    "\007seq_num\030\002 \001(\004\022\013\n\003key\030\003 \001(\t\022\r\n\005value\030\004 \001"
+    "(\014\"<\n\tClientGet\022\021\n\tclient_id\030\001 \001(\t\022\017\n\007se"
+    "q_num\030\002 \001(\004\022\013\n\003key\030\003 \001(\t\"\?\n\014ClientDelete"
+    "\022\021\n\tclient_id\030\001 \001(\t\022\017\n\007seq_num\030\002 \001(\004\022\013\n\003"
+    "key\030\003 \001(\t\"D\n\rClientCommand\022\021\n\tclient_id\030"
+    "\001 \001(\t\022\017\n\007seq_num\030\002 \001(\004\022\017\n\007command\030\003 \001(\t\""
+    "4\n\nLeaderHint\022\021\n\tleader_id\030\001 \001(\t\022\023\n\013lead"
+    "er_addr\030\002 \001(\t\"\207\001\n\016ClientResponse\022\n\n\002ok\030\001"
+    " \001(\010\022\r\n\005value\030\002 \001(\014\022 \n\005error\030\003 \001(\0162\021.zes"
+    "t.ClientError\022\021\n\terror_msg\030\004 \001(\t\022%\n\013lead"
+    "er_hint\030\005 \001(\0132\020.zest.LeaderHint*Y\n\013Comma"
+    "ndType\022\023\n\017COMMAND_UNKNOWN\020\000\022\017\n\013COMMAND_P"
+    "UT\020\001\022\022\n\016COMMAND_DELETE\020\002\022\020\n\014COMMAND_NOOP"
+    "\020\003*\226\001\n\013ClientError\022\025\n\021CLIENT_ERROR_NONE\020"
+    "\000\022\033\n\027CLIENT_ERROR_NOT_LEADER\020\001\022\036\n\032CLIENT"
+    "_ERROR_KEY_NOT_FOUND\020\002\022\030\n\024CLIENT_ERROR_T"
+    "IMEOUT\020\003\022\031\n\025CLIENT_ERROR_INTERNAL\020\004b\006pro"
+    "to3"
 };
 static ::absl::once_flag descriptor_table_messages_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_messages_2eproto = {
     false,
     false,
-    2170,
+    2283,
     descriptor_table_protodef_messages_2eproto,
     "messages.proto",
     &descriptor_table_messages_2eproto_once,
     nullptr,
     0,
-    14,
+    15,
     schemas,
     file_default_instances,
     TableStruct_messages_2eproto::offsets,
@@ -931,6 +978,19 @@ void Envelope::set_allocated_client_resp(::zest::ClientResponse* PROTOBUF_NULLAB
   }
   // @@protoc_insertion_point(field_set_allocated:zest.Envelope.client_resp)
 }
+void Envelope::set_allocated_client_cmd(::zest::ClientCommand* PROTOBUF_NULLABLE client_cmd) {
+  ::google::protobuf::Arena* message_arena = GetArena();
+  clear_body();
+  if (client_cmd) {
+    ::google::protobuf::Arena* submessage_arena = client_cmd->GetArena();
+    if (message_arena != submessage_arena) {
+      client_cmd = ::google::protobuf::internal::GetOwnedMessage(message_arena, client_cmd, submessage_arena);
+    }
+    set_has_client_cmd();
+    _impl_.body_.client_cmd_ = client_cmd;
+  }
+  // @@protoc_insertion_point(field_set_allocated:zest.Envelope.client_cmd)
+}
 Envelope::Envelope(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
 #if defined(PROTOBUF_CUSTOM_VTABLE)
     : ::google::protobuf::Message(arena, Envelope_class_data_.base()) {
@@ -1003,6 +1063,9 @@ Envelope::Envelope(
         break;
       case kClientResp:
         _impl_.body_.client_resp_ = ::google::protobuf::Message::CopyConstruct(arena, *from._impl_.body_.client_resp_);
+        break;
+      case kClientCmd:
+        _impl_.body_.client_cmd_ = ::google::protobuf::Message::CopyConstruct(arena, *from._impl_.body_.client_cmd_);
         break;
   }
 
@@ -1129,6 +1192,14 @@ void Envelope::clear_body() {
       }
       break;
     }
+    case kClientCmd: {
+      if (GetArena() == nullptr) {
+        delete _impl_.body_.client_cmd_;
+      } else if (::google::protobuf::internal::DebugHardenClearOneofMessageOnArena()) {
+        ::google::protobuf::internal::MaybePoisonAfterClear(_impl_.body_.client_cmd_);
+      }
+      break;
+    }
     case BODY_NOT_SET: {
       break;
     }
@@ -1180,17 +1251,17 @@ Envelope::GetClassData() const {
   return Envelope_class_data_.base();
 }
 PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
-const ::_pbi::TcParseTable<2, 14, 10, 36, 7>
+const ::_pbi::TcParseTable<2, 15, 11, 36, 7>
 Envelope::_table_ = {
   {
     PROTOBUF_FIELD_OFFSET(Envelope, _impl_._has_bits_),
     0, // no _extensions_
     103, 24,  // max_field_number, fast_idx_mask
     offsetof(decltype(_table_), field_lookup_table),
-    4294959552,  // skipmap
+    4294951360,  // skipmap
     offsetof(decltype(_table_), field_entries),
-    14,  // num_field_entries
-    10,  // num_aux_entries
+    15,  // num_field_entries
+    11,  // num_aux_entries
     offsetof(decltype(_table_), aux_entries),
     Envelope_class_data_.base(),
     nullptr,  // post_loop_handler
@@ -1217,7 +1288,7 @@ Envelope::_table_ = {
       PROTOBUF_FIELD_OFFSET(Envelope, _impl_.to_)}},
   }}, {{
     100, 0, 1,
-    65520, 10,
+    65520, 11,
     65535, 65535
   }}, {{
     // .zest.RequestVote request_vote = 1;
@@ -1240,6 +1311,8 @@ Envelope::_table_ = {
     {PROTOBUF_FIELD_OFFSET(Envelope, _impl_.body_.client_del_), _Internal::kOneofCaseOffset + 0, 8, (0 | ::_fl::kFcOneof | ::_fl::kMessage | ::_fl::kTvTable)},
     // .zest.ClientResponse client_resp = 13;
     {PROTOBUF_FIELD_OFFSET(Envelope, _impl_.body_.client_resp_), _Internal::kOneofCaseOffset + 0, 9, (0 | ::_fl::kFcOneof | ::_fl::kMessage | ::_fl::kTvTable)},
+    // .zest.ClientCommand client_cmd = 14;
+    {PROTOBUF_FIELD_OFFSET(Envelope, _impl_.body_.client_cmd_), _Internal::kOneofCaseOffset + 0, 10, (0 | ::_fl::kFcOneof | ::_fl::kMessage | ::_fl::kTvTable)},
     // uint64 request_id = 100;
     {PROTOBUF_FIELD_OFFSET(Envelope, _impl_.request_id_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
     // uint64 in_reply_to = 101;
@@ -1260,9 +1333,10 @@ Envelope::_table_ = {
       {::_pbi::TcParser::GetTable<::zest::ClientGet>()},
       {::_pbi::TcParser::GetTable<::zest::ClientDelete>()},
       {::_pbi::TcParser::GetTable<::zest::ClientResponse>()},
+      {::_pbi::TcParser::GetTable<::zest::ClientCommand>()},
   }},
   {{
-    "\15\0\0\0\0\0\0\0\0\0\0\0\0\4\2\0"
+    "\15\0\0\0\0\0\0\0\0\0\0\0\0\0\4\2"
     "zest.Envelope"
     "from"
     "to"
@@ -1370,6 +1444,12 @@ PROTOBUF_NOINLINE void Envelope::Clear() {
     case kClientResp: {
       target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
           13, *this_._impl_.body_.client_resp_, this_._impl_.body_.client_resp_->GetCachedSize(), target,
+          stream);
+      break;
+    }
+    case kClientCmd: {
+      target = ::google::protobuf::internal::WireFormatLite::InternalWriteMessage(
+          14, *this_._impl_.body_.client_cmd_, this_._impl_.body_.client_cmd_->GetCachedSize(), target,
           stream);
       break;
     }
@@ -1531,6 +1611,12 @@ PROTOBUF_NOINLINE void Envelope::Clear() {
                     ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.body_.client_resp_);
       break;
     }
+    // .zest.ClientCommand client_cmd = 14;
+    case kClientCmd: {
+      total_size += 1 +
+                    ::google::protobuf::internal::WireFormatLite::MessageSize(*this_._impl_.body_.client_cmd_);
+      break;
+    }
     case BODY_NOT_SET: {
       break;
     }
@@ -1674,6 +1760,14 @@ void Envelope::MergeImpl(::google::protobuf::MessageLite& to_msg,
           _this->_impl_.body_.client_resp_ = ::google::protobuf::Message::CopyConstruct(arena, *from._impl_.body_.client_resp_);
         } else {
           _this->_impl_.body_.client_resp_->MergeFrom(*from._impl_.body_.client_resp_);
+        }
+        break;
+      }
+      case kClientCmd: {
+        if (oneof_needs_init) {
+          _this->_impl_.body_.client_cmd_ = ::google::protobuf::Message::CopyConstruct(arena, *from._impl_.body_.client_cmd_);
+        } else {
+          _this->_impl_.body_.client_cmd_->MergeFrom(*from._impl_.body_.client_cmd_);
         }
         break;
       }
@@ -6149,6 +6243,358 @@ void ClientDelete::InternalSwap(ClientDelete* PROTOBUF_RESTRICT PROTOBUF_NONNULL
 }
 
 ::google::protobuf::Metadata ClientDelete::GetMetadata() const {
+  return ::google::protobuf::Message::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
+class ClientCommand::_Internal {
+ public:
+  using HasBits =
+      decltype(::std::declval<ClientCommand>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_._has_bits_);
+};
+
+ClientCommand::ClientCommand(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, ClientCommand_class_data_.base()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:zest.ClientCommand)
+}
+PROTOBUF_NDEBUG_INLINE ClientCommand::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::zest::ClientCommand& from_msg)
+      : _has_bits_{from._has_bits_},
+        _cached_size_{0},
+        client_id_(arena, from.client_id_),
+        command_(arena, from.command_) {}
+
+ClientCommand::ClientCommand(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const ClientCommand& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, ClientCommand_class_data_.base()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  ClientCommand* const _this = this;
+  (void)_this;
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+  _impl_.seq_num_ = from._impl_.seq_num_;
+
+  // @@protoc_insertion_point(copy_constructor:zest.ClientCommand)
+}
+PROTOBUF_NDEBUG_INLINE ClientCommand::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+      : _cached_size_{0},
+        client_id_(arena),
+        command_(arena) {}
+
+inline void ClientCommand::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+  _impl_.seq_num_ = {};
+}
+ClientCommand::~ClientCommand() {
+  // @@protoc_insertion_point(destructor:zest.ClientCommand)
+  SharedDtor(*this);
+}
+inline void ClientCommand::SharedDtor(MessageLite& self) {
+  ClientCommand& this_ = static_cast<ClientCommand&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.client_id_.Destroy();
+  this_._impl_.command_.Destroy();
+  this_._impl_.~Impl_();
+}
+
+inline void* PROTOBUF_NONNULL ClientCommand::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) ClientCommand(arena);
+}
+constexpr auto ClientCommand::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(ClientCommand),
+                                            alignof(ClientCommand));
+}
+constexpr auto ClientCommand::InternalGenerateClassData_() {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &_ClientCommand_default_instance_._instance,
+          &_table_.header,
+          nullptr,  // OnDemandRegisterArenaDtor
+          nullptr,  // IsInitialized
+          &ClientCommand::MergeImpl,
+          ::google::protobuf::Message::GetNewImpl<ClientCommand>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &ClientCommand::SharedDtor,
+          ::google::protobuf::Message::GetClearImpl<ClientCommand>(), &ClientCommand::ByteSizeLong,
+              &ClientCommand::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_._cached_size_),
+          false,
+      },
+      &ClientCommand::kDescriptorMethods,
+      &descriptor_table_messages_2eproto,
+      nullptr,  // tracker
+  };
+}
+
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull ClientCommand_class_data_ =
+        ClientCommand::InternalGenerateClassData_();
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+ClientCommand::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&ClientCommand_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(ClientCommand_class_data_.tc_table);
+  return ClientCommand_class_data_.base();
+}
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
+const ::_pbi::TcParseTable<2, 3, 0, 43, 2>
+ClientCommand::_table_ = {
+  {
+    PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_._has_bits_),
+    0, // no _extensions_
+    3, 24,  // max_field_number, fast_idx_mask
+    offsetof(decltype(_table_), field_lookup_table),
+    4294967288,  // skipmap
+    offsetof(decltype(_table_), field_entries),
+    3,  // num_field_entries
+    0,  // num_aux_entries
+    offsetof(decltype(_table_), field_names),  // no aux_entries
+    ClientCommand_class_data_.base(),
+    nullptr,  // post_loop_handler
+    ::_pbi::TcParser::GenericFallback,  // fallback
+    #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+    ::_pbi::TcParser::GetTable<::zest::ClientCommand>(),  // to_prefetch
+    #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+  }, {{
+    {::_pbi::TcParser::MiniParse, {}},
+    // string client_id = 1;
+    {::_pbi::TcParser::FastUS1,
+     {10, 0, 0,
+      PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.client_id_)}},
+    // uint64 seq_num = 2;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(ClientCommand, _impl_.seq_num_), 2>(),
+     {16, 2, 0,
+      PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.seq_num_)}},
+    // string command = 3;
+    {::_pbi::TcParser::FastUS1,
+     {26, 1, 0,
+      PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.command_)}},
+  }}, {{
+    65535, 65535
+  }}, {{
+    // string client_id = 1;
+    {PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.client_id_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    // uint64 seq_num = 2;
+    {PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.seq_num_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // string command = 3;
+    {PROTOBUF_FIELD_OFFSET(ClientCommand, _impl_.command_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+  }},
+  // no aux_entries
+  {{
+    "\22\11\0\7\0\0\0\0"
+    "zest.ClientCommand"
+    "client_id"
+    "command"
+  }},
+};
+PROTOBUF_NOINLINE void ClientCommand::Clear() {
+// @@protoc_insertion_point(message_clear_start:zest.ClientCommand)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _impl_.client_id_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.command_.ClearNonDefaultToEmpty();
+    }
+  }
+  _impl_.seq_num_ = ::uint64_t{0u};
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL ClientCommand::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const ClientCommand& this_ = static_cast<const ClientCommand&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL ClientCommand::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const ClientCommand& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:zest.ClientCommand)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // string client_id = 1;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (!this_._internal_client_id().empty()) {
+      const ::std::string& _s = this_._internal_client_id();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "zest.ClientCommand.client_id");
+      target = stream->WriteStringMaybeAliased(1, _s, target);
+    }
+  }
+
+  // uint64 seq_num = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (this_._internal_seq_num() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          2, this_._internal_seq_num(), target);
+    }
+  }
+
+  // string command = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (!this_._internal_command().empty()) {
+      const ::std::string& _s = this_._internal_command();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "zest.ClientCommand.command");
+      target = stream->WriteStringMaybeAliased(3, _s, target);
+    }
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:zest.ClientCommand)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t ClientCommand::ByteSizeLong(const MessageLite& base) {
+  const ClientCommand& this_ = static_cast<const ClientCommand&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t ClientCommand::ByteSizeLong() const {
+  const ClientCommand& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:zest.ClientCommand)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void)cached_has_bits;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+    // string client_id = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!this_._internal_client_id().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_client_id());
+      }
+    }
+    // string command = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!this_._internal_command().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_command());
+      }
+    }
+    // uint64 seq_num = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (this_._internal_seq_num() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_seq_num());
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void ClientCommand::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                            const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this =
+      static_cast<ClientCommand*>(&to_msg);
+  auto& from = static_cast<const ClientCommand&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(class_specific_merge_from_start:zest.ClientCommand)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!from._internal_client_id().empty()) {
+        _this->_internal_set_client_id(from._internal_client_id());
+      } else {
+        if (_this->_impl_.client_id_.IsDefault()) {
+          _this->_internal_set_client_id("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!from._internal_command().empty()) {
+        _this->_internal_set_command(from._internal_command());
+      } else {
+        if (_this->_impl_.command_.IsDefault()) {
+          _this->_internal_set_command("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (from._internal_seq_num() != 0) {
+        _this->_impl_.seq_num_ = from._impl_.seq_num_;
+      }
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void ClientCommand::CopyFrom(const ClientCommand& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:zest.ClientCommand)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void ClientCommand::InternalSwap(ClientCommand* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, other->GetArena());
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.client_id_, &other->_impl_.client_id_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.command_, &other->_impl_.command_, arena);
+  swap(_impl_.seq_num_, other->_impl_.seq_num_);
+}
+
+::google::protobuf::Metadata ClientCommand::GetMetadata() const {
   return ::google::protobuf::Message::GetMetadataImpl(GetClassData()->full());
 }
 // ===================================================================
