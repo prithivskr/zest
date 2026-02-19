@@ -672,33 +672,42 @@ int main(int argc, char **argv) {
   std::signal(SIGINT, signal_handler);
   std::signal(SIGTERM, signal_handler);
 
+  RawTerminalGuard raw_guard;
+  RaftTui tui(node_id);
+
   RaftNode node(node_id, *listen_port, *peers, timing);
+  node.set_log_sink([&tui](std::string line) { tui.append_left(line); });
+
   if (!node.start()) {
+    tui.append_right("(error) failed to start raft node");
     return 1;
   }
 
   int repl_fd = connect_to_server("127.0.0.1", *listen_port);
   if (repl_fd < 0) {
-    std::cerr << "Failed to initialize node REPL connection\n";
+    tui.append_right("(error) failed to initialize node REPL connection");
     node.stop();
     return 1;
   }
 
-  std::cout << "Node " << node_id << " REPL is ready. Type QUIT to exit.\n";
-  std::cout << "All commands are routed through Raft and follower requests are "
-               "forwarded to leader.\n";
+  tui.append_right("Node " + node_id + " REPL is ready. Type QUIT to exit.");
+  tui.append_right("Commands route through Raft; followers forward to leader.");
 
   std::uint64_t request_id = 1;
-  std::string line;
+  std::string input_buffer;
+
   while (!g_should_stop.load()) {
-    std::cout << node_id << "> " << std::flush;
-    if (!std::getline(std::cin, line)) {
+    auto maybe_line = read_repl_line(tui, input_buffer, raw_guard.enabled());
+    if (!maybe_line.has_value()) {
       break;
     }
 
+    const std::string line = *maybe_line;
     if (line.empty()) {
       continue;
     }
+
+    tui.append_right(node_id + "> " + line);
 
     if (line == "QUIT" || line == "EXIT") {
       break;
@@ -715,22 +724,22 @@ int main(int argc, char **argv) {
     client_cmd->set_command(line);
 
     if (!send_envelope(repl_fd, outbound)) {
-      std::cerr << "(error) failed to send request\n";
+      tui.append_right("(error) failed to send request");
       break;
     }
 
     zest::Envelope inbound;
     const IoStatus status = recv_envelope(repl_fd, inbound);
     if (status != IoStatus::kOk) {
-      std::cerr << "(error) failed to read response\n";
+      tui.append_right("(error) failed to read response");
       break;
     }
     if (!inbound.has_client_resp()) {
-      std::cerr << "(error) invalid response from node\n";
+      tui.append_right("(error) invalid response from node");
       break;
     }
 
-    print_client_response(inbound.client_resp());
+    tui.append_right(format_client_response(inbound.client_resp()));
     ++request_id;
   }
 
