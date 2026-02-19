@@ -311,6 +311,11 @@ RaftNode::RaftNode(std::string node_id, int listen_port,
 
 RaftNode::~RaftNode() { stop(); }
 
+void RaftNode::set_log_sink(std::function<void(std::string)> sink) {
+  std::lock_guard<std::mutex> lock(log_mutex_);
+  log_sink_ = std::move(sink);
+}
+
 bool RaftNode::start() {
   if (running_.exchange(true)) {
     return false;
@@ -2255,7 +2260,12 @@ void RaftNode::become_follower_locked(std::uint64_t new_term) {
 
 void RaftNode::log_line(const std::string &line) {
   std::lock_guard<std::mutex> lock(log_mutex_);
-  std::cout << "[" << node_id_ << "] " << line << std::endl;
+  const std::string formatted = "[" + node_id_ + "] " + line;
+  if (log_sink_) {
+    log_sink_(formatted);
+    return;
+  }
+  std::cout << formatted << std::endl;
 }
 
 std::optional<int> RaftNode::connect_to_peer(const RaftPeer &peer) const {

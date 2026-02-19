@@ -46,6 +46,7 @@ public:
 
   bool start();
   void stop();
+  void set_log_sink(std::function<void(std::string)> sink);
 
   [[nodiscard]] const std::string &node_id() const { return node_id_; }
   [[nodiscard]] int listen_port() const { return listen_port_; }
@@ -230,4 +231,5 @@ private:
   std::mt19937 rng_;
 
   mutable std::mutex log_mutex_;
+  std::function<void(std::string)> log_sink_;
 };
