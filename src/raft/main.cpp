@@ -4,22 +4,25 @@
 
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <csignal>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -135,29 +138,6 @@ int connect_to_server(const std::string &host, int port) {
   return socket_fd;
 }
 
-void print_client_response(const zest::ClientResponse &response) {
-  if (response.ok()) {
-    std::cout << response.value() << "\n";
-    return;
-  }
-
-  std::cout << "(error) "
-            << (response.error_msg().empty() ? "request failed"
-                                             : response.error_msg());
-  if (response.error() == zest::CLIENT_ERROR_NOT_LEADER &&
-      response.has_leader_hint()) {
-    const auto &hint = response.leader_hint();
-    if (!hint.leader_id().empty()) {
-      std::cout << " (leader=" << hint.leader_id();
-      if (!hint.leader_addr().empty()) {
-        std::cout << "@" << hint.leader_addr();
-      }
-      std::cout << ")";
-    }
-  }
-  std::cout << "\n";
-}
-
 void print_usage(const char *program_name) {
   std::cerr << "Usage:\n"
             << "  " << program_name
@@ -239,6 +219,384 @@ parse_peer_list(const std::string &raw_peers, const std::string &self_id) {
   }
 
   return peers;
+}
+
+std::string format_client_response(const zest::ClientResponse &response) {
+  if (response.ok()) {
+    return response.value();
+  }
+
+  std::string rendered = "(error) ";
+  rendered +=
+      response.error_msg().empty() ? "request failed" : response.error_msg();
+
+  if (response.error() == zest::CLIENT_ERROR_NOT_LEADER &&
+      response.has_leader_hint()) {
+    const auto &hint = response.leader_hint();
+    if (!hint.leader_id().empty()) {
+      rendered += " (leader=" + hint.leader_id();
+      if (!hint.leader_addr().empty()) {
+        rendered += "@" + hint.leader_addr();
+      }
+      rendered += ")";
+    }
+  }
+
+  return rendered;
+}
+
+class RawTerminalGuard {
+public:
+  RawTerminalGuard() {
+    if (!::isatty(STDIN_FILENO)) {
+      return;
+    }
+    if (::tcgetattr(STDIN_FILENO, &original_) != 0) {
+      return;
+    }
+
+    termios raw = original_;
+    raw.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO));
+    raw.c_iflag &= static_cast<tcflag_t>(~(IXON | ICRNL));
+    raw.c_cc[VMIN] = 0;
+    raw.c_cc[VTIME] = 0;
+
+    if (::tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0) {
+      enabled_ = true;
+    }
+  }
+
+  ~RawTerminalGuard() {
+    if (enabled_) {
+      ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &original_);
+    }
+  }
+
+  RawTerminalGuard(const RawTerminalGuard &) = delete;
+  RawTerminalGuard &operator=(const RawTerminalGuard &) = delete;
+
+  [[nodiscard]] bool enabled() const { return enabled_; }
+
+private:
+  bool enabled_ = false;
+  termios original_{};
+};
+
+class RaftTui {
+public:
+  explicit RaftTui(std::string prompt_prefix)
+      : prompt_prefix_(std::move(prompt_prefix)),
+        enabled_(::isatty(STDOUT_FILENO) && ::isatty(STDIN_FILENO)) {
+    if (enabled_) {
+      std::cout << "\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l" << std::flush;
+      render_locked();
+    }
+  }
+
+  ~RaftTui() {
+    if (enabled_) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      std::cout << "\x1b[?25h\x1b[2J\x1b[H\x1b[?1049l" << std::flush;
+    }
+  }
+
+  void append_left(const std::string &line) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string clean = sanitize(line);
+    if (!enabled_) {
+      std::cout << clean << "\n" << std::flush;
+      return;
+    }
+    push_history_locked(left_history_, clean);
+    render_locked();
+  }
+
+  void append_right(const std::string &line) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::string clean = sanitize(line);
+    if (!enabled_) {
+      std::cout << clean << "\n" << std::flush;
+      return;
+    }
+    push_history_locked(right_history_, clean);
+    render_locked();
+  }
+
+  void set_input(const std::string &line) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    input_line_ = sanitize(line);
+    render_locked();
+  }
+
+  [[nodiscard]] bool enabled() const { return enabled_; }
+
+private:
+  static constexpr std::size_t kMaxHistoryLines = 1000;
+
+  static std::string sanitize(const std::string &line) {
+    std::string clean;
+    clean.reserve(line.size());
+    for (char c : line) {
+      const unsigned char uc = static_cast<unsigned char>(c);
+      if (c == '\t') {
+        clean += "    ";
+      } else if (uc >= 32 && uc != 127) {
+        clean.push_back(c);
+      }
+    }
+    return clean;
+  }
+
+  static void push_history_locked(std::deque<std::string> &history,
+                                  const std::string &line) {
+    history.push_back(line);
+    if (history.size() > kMaxHistoryLines) {
+      history.pop_front();
+    }
+  }
+
+  static std::vector<std::string> wrap_line(const std::string &line,
+                                            int width) {
+    if (width <= 0) {
+      return {};
+    }
+    if (line.empty()) {
+      return {""};
+    }
+
+    std::vector<std::string> wrapped;
+    for (std::size_t pos = 0; pos < line.size(); pos += static_cast<std::size_t>(width)) {
+      wrapped.push_back(line.substr(pos, static_cast<std::size_t>(width)));
+    }
+    return wrapped;
+  }
+
+  static std::vector<std::string>
+  collect_visible_lines(const std::deque<std::string> &history, int width,
+                        int visible_rows) {
+    if (visible_rows <= 0 || width <= 0) {
+      return {};
+    }
+
+    std::vector<std::string> reversed;
+    reversed.reserve(static_cast<std::size_t>(visible_rows));
+
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+      auto chunks = wrap_line(*it, width);
+      for (auto chunk_it = chunks.rbegin(); chunk_it != chunks.rend();
+           ++chunk_it) {
+        reversed.push_back(*chunk_it);
+        if (static_cast<int>(reversed.size()) >= visible_rows) {
+          break;
+        }
+      }
+      if (static_cast<int>(reversed.size()) >= visible_rows) {
+        break;
+      }
+    }
+
+    std::reverse(reversed.begin(), reversed.end());
+    return reversed;
+  }
+
+  static void write_text(std::vector<std::string> &canvas, int x, int y,
+                         std::string_view text) {
+    if (y < 0 || y >= static_cast<int>(canvas.size())) {
+      return;
+    }
+    auto &row = canvas[static_cast<std::size_t>(y)];
+    for (std::size_t i = 0; i < text.size(); ++i) {
+      const int px = x + static_cast<int>(i);
+      if (px < 0 || px >= static_cast<int>(row.size())) {
+        continue;
+      }
+      row[static_cast<std::size_t>(px)] = text[i];
+    }
+  }
+
+  static void draw_box(std::vector<std::string> &canvas, int x, int y, int w,
+                       int h, const std::string &title) {
+    if (w < 2 || h < 2 || y < 0 || x < 0) {
+      return;
+    }
+
+    write_text(canvas, x, y, "+" + std::string(std::max(0, w - 2), '-') +
+                                "+");
+    for (int row = y + 1; row < y + h - 1; ++row) {
+      write_text(canvas, x, row, "|");
+      write_text(canvas, x + w - 1, row, "|");
+    }
+    write_text(canvas, x, y + h - 1,
+               "+" + std::string(std::max(0, w - 2), '-') + "+");
+
+    if (!title.empty() && w > 4) {
+      const std::string decorated = "[" + title + "]";
+      const int max_title = w - 4;
+      write_text(canvas, x + 2, y,
+                 decorated.substr(0, static_cast<std::size_t>(max_title)));
+    }
+  }
+
+  static std::string tail_fit(const std::string &text, int width) {
+    if (width <= 0) {
+      return "";
+    }
+    if (static_cast<int>(text.size()) <= width) {
+      return text;
+    }
+    return text.substr(text.size() - static_cast<std::size_t>(width));
+  }
+
+  void render_locked() {
+    if (!enabled_) {
+      return;
+    }
+
+    winsize ws{};
+    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0 ||
+        ws.ws_row == 0) {
+      return;
+    }
+
+    const int cols = std::max(40, static_cast<int>(ws.ws_col));
+    const int rows = std::max(10, static_cast<int>(ws.ws_row));
+    std::vector<std::string> canvas(static_cast<std::size_t>(rows),
+                                    std::string(static_cast<std::size_t>(cols),
+                                                ' '));
+
+    const int gap = 1;
+    const int left_w = std::max(18, (cols - gap) / 2);
+    const int right_w = std::max(18, cols - gap - left_w);
+
+    const int left_x = 0;
+    const int right_x = left_w + gap;
+    const int top_y = 0;
+
+    draw_box(canvas, left_x, top_y, left_w, rows, "Raft/Server Logs");
+    draw_box(canvas, right_x, top_y, right_w, rows, "REPL");
+
+    const int left_inner_w = std::max(1, left_w - 2);
+    const int right_inner_w = std::max(1, right_w - 2);
+    const int inner_h = std::max(1, rows - 2);
+
+    const auto left_lines =
+        collect_visible_lines(left_history_, left_inner_w, inner_h);
+    for (int i = 0; i < static_cast<int>(left_lines.size()); ++i) {
+      write_text(canvas, left_x + 1, top_y + 1 + i, left_lines[static_cast<std::size_t>(i)]);
+    }
+
+    const int right_output_rows = std::max(0, inner_h - 1);
+    const auto right_lines =
+        collect_visible_lines(right_history_, right_inner_w, right_output_rows);
+    for (int i = 0; i < static_cast<int>(right_lines.size()); ++i) {
+      write_text(canvas, right_x + 1, top_y + 1 + i,
+                 right_lines[static_cast<std::size_t>(i)]);
+    }
+
+    const std::string prompt = prompt_prefix_ + "> ";
+    const std::string full_input = prompt + input_line_;
+    const std::string visible_input = tail_fit(full_input, right_inner_w);
+    const int input_row = top_y + rows - 2;
+    write_text(canvas, right_x + 1, input_row, visible_input);
+
+    std::cout << "\x1b[?25l\x1b[2J\x1b[H";
+    for (int row = 0; row < rows; ++row) {
+      std::cout << canvas[static_cast<std::size_t>(row)];
+      if (row + 1 < rows) {
+        std::cout << '\n';
+      }
+    }
+
+    const int cursor_col_zero = right_x + 1 +
+                                std::min(right_inner_w,
+                                         static_cast<int>(visible_input.size()));
+    const int cursor_row_one = input_row + 1;
+    const int cursor_col_one = cursor_col_zero + 1;
+
+    std::cout << "\x1b[" << cursor_row_one << ";" << cursor_col_one << "H"
+              << "\x1b[?25h" << std::flush;
+  }
+
+  const std::string prompt_prefix_;
+  const bool enabled_;
+  std::mutex mutex_;
+  std::deque<std::string> left_history_;
+  std::deque<std::string> right_history_;
+  std::string input_line_;
+};
+
+std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
+                                          bool raw_mode_enabled) {
+  buffer.clear();
+  tui.set_input(buffer);
+
+  if (!raw_mode_enabled) {
+    std::string line;
+    if (!std::getline(std::cin, line)) {
+      return std::nullopt;
+    }
+    return line;
+  }
+
+  while (!g_should_stop.load()) {
+    pollfd pfd{};
+    pfd.fd = STDIN_FILENO;
+    pfd.events = POLLIN;
+
+    const int poll_rc = ::poll(&pfd, 1, 100);
+    if (poll_rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return std::nullopt;
+    }
+    if (poll_rc == 0 || (pfd.revents & POLLIN) == 0) {
+      continue;
+    }
+
+    char ch = '\0';
+    const ssize_t nread = ::read(STDIN_FILENO, &ch, 1);
+    if (nread <= 0) {
+      if (nread < 0 && errno == EINTR) {
+        continue;
+      }
+      return std::nullopt;
+    }
+
+    if (ch == '\r' || ch == '\n') {
+      const std::string line = buffer;
+      buffer.clear();
+      tui.set_input(buffer);
+      return line;
+    }
+
+    if (ch == 3) {
+      g_should_stop.store(true);
+      return std::nullopt;
+    }
+
+    if (ch == 127 || ch == 8) {
+      if (!buffer.empty()) {
+        buffer.pop_back();
+        tui.set_input(buffer);
+      }
+      continue;
+    }
+
+    if (ch == 27) {
+      char discard[2]{};
+      (void)::read(STDIN_FILENO, discard, sizeof(discard));
+      continue;
+    }
+
+    const unsigned char uc = static_cast<unsigned char>(ch);
+    if (uc >= 32 && uc <= 126) {
+      buffer.push_back(ch);
+      tui.set_input(buffer);
+    }
+  }
+
+  return std::nullopt;
 }
 
 } // namespace
