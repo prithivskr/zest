@@ -883,112 +883,30 @@ void RaftNode::handle_connection(int client_fd) {
             << " transitioned_to_follower=true";
         log_line(out.str());
       }
-    } else if (inbound.has_client_put() || inbound.has_client_del()) {
+    } else if (inbound.has_client_cmd() || inbound.has_client_put() ||
+               inbound.has_client_del() || inbound.has_client_get()) {
       should_reply = true;
       auto *response = outbound.mutable_client_resp();
       response->set_ok(false);
       response->set_error(zest::CLIENT_ERROR_INTERNAL);
 
-      zest::Command command;
-      if (inbound.has_client_put()) {
-        const auto &request = inbound.client_put();
-        command.set_type(zest::COMMAND_PUT);
-        command.set_client_id(request.client_id());
-        command.set_seq_num(request.seq_num());
-        command.set_key(request.key());
-        command.set_value(request.value());
+      if (try_forward_client_request(inbound, *response)) {
+        // Forwarded to leader or converted into not-leader reply.
       } else {
-        const auto &request = inbound.client_del();
-        command.set_type(zest::COMMAND_DELETE);
-        command.set_client_id(request.client_id());
-        command.set_seq_num(request.seq_num());
-        command.set_key(request.key());
-      }
-
-      std::string command_bytes;
-      if (!command.SerializeToString(&command_bytes)) {
-        response->set_error_msg("failed to serialize command");
-      } else {
-        std::uint64_t term_snapshot = 0;
-        std::uint64_t entry_index = 0;
-        LocalAppendResult append_result = LocalAppendResult::kNotLeader;
-        {
-          std::lock_guard<std::mutex> lock(state_mutex_);
-          term_snapshot = current_term_;
-          append_result = append_local_entry_locked(command_bytes,
-                                                    term_snapshot, entry_index);
-          if (append_result == LocalAppendResult::kNotLeader) {
-            response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
-            response->set_error_msg("not leader");
-            fill_leader_hint_locked(*response);
-          }
-        }
-
-        if (append_result == LocalAppendResult::kPersistFailed) {
-          response->set_error(zest::CLIENT_ERROR_INTERNAL);
-          response->set_error_msg("failed to persist log entry");
-        } else if (append_result == LocalAppendResult::kOk) {
-          const int timeout_ms =
-              std::max({timing_.rpc_timeout_ms * 6,
-                        timing_.heartbeat_interval_ms * 6, 1000});
-          const auto timeout = std::chrono::milliseconds(timeout_ms);
-
-          const bool committed =
-              wait_for_commit_or_step_down(term_snapshot, entry_index, timeout);
-          if (!committed) {
-            bool still_leader = false;
-            {
-              std::lock_guard<std::mutex> lock(state_mutex_);
-              still_leader =
-                  role_ == Role::Leader && current_term_ == term_snapshot;
-              if (!still_leader) {
-                response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
-                response->set_error_msg("not leader");
-                fill_leader_hint_locked(*response);
-              }
-            }
-
-            if (still_leader) {
-              response->set_error(zest::CLIENT_ERROR_TIMEOUT);
-              response->set_error_msg("timed out waiting for commit");
-            }
-          } else {
-            const bool applied = wait_for_apply(entry_index, timeout);
-            if (!applied) {
-              response->set_error(zest::CLIENT_ERROR_TIMEOUT);
-              response->set_error_msg("timed out waiting for apply");
-            } else {
-              response->set_ok(true);
-              response->set_error(zest::CLIENT_ERROR_NONE);
-              response->set_error_msg("");
-              response->set_value("OK");
-            }
-          }
-        }
-      }
-    } else if (inbound.has_client_get()) {
-      should_reply = true;
-      auto *response = outbound.mutable_client_resp();
-      response->set_ok(false);
-      response->set_error(zest::CLIENT_ERROR_INTERNAL);
-
-      const std::string key = inbound.client_get().key();
-      {
-        std::lock_guard<std::mutex> lock(state_mutex_);
-        if (role_ != Role::Leader) {
-          response->set_error(zest::CLIENT_ERROR_NOT_LEADER);
-          response->set_error_msg("not leader");
-          fill_leader_hint_locked(*response);
+        std::optional<std::string> command_line;
+        if (inbound.has_client_cmd()) {
+          command_line = inbound.client_cmd().command();
         } else {
-          const auto it = kv_state_.find(key);
-          if (it == kv_state_.end()) {
-            response->set_error(zest::CLIENT_ERROR_KEY_NOT_FOUND);
-            response->set_error_msg("key not found");
-          } else {
-            response->set_ok(true);
-            response->set_error(zest::CLIENT_ERROR_NONE);
-            response->set_error_msg("");
-            response->set_value(it->second);
+          command_line = build_command_line_from_legacy_request(inbound);
+        }
+
+        if (!command_line.has_value() || command_line->empty()) {
+          set_response_internal_error(*response,
+                                      "failed to construct command line");
+        } else if (!process_client_command_local(*command_line, *response)) {
+          if (response->error_msg().empty()) {
+            set_response_internal_error(*response,
+                                        "failed to execute client command");
           }
         }
       }
