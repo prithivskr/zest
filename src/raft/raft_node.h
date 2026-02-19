@@ -1,5 +1,8 @@
 #pragma once
 
+#include "commands/command_parser.h"
+#include "kv/store.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -19,7 +22,7 @@
 namespace zest {
 class ClientResponse;
 class Envelope;
-} // namespace zest
+}
 
 struct RaftPeer {
   std::string id;
@@ -50,6 +53,13 @@ public:
 private:
   enum class Role { Follower, Candidate, Leader };
   enum class LocalAppendResult { kOk, kNotLeader, kPersistFailed };
+
+  struct CommandResult {
+    bool ok = false;
+    std::string rendered_value;
+    std::string error_msg;
+    std::optional<StoreValue> raw_value;
+  };
 
   struct VoteReply {
     std::string peer_id;
@@ -114,7 +124,23 @@ private:
                                     std::chrono::milliseconds timeout);
   bool wait_for_apply(std::uint64_t index, std::chrono::milliseconds timeout);
 
-  bool apply_command_locked(const std::string &command_bytes);
+  bool apply_command_locked(const std::string &command_bytes,
+                            CommandResult &result);
+  bool execute_command_locked(const ParsedCommand &command,
+                              CommandResult &result);
+  bool process_client_command_local(const std::string &command_line,
+                                    zest::ClientResponse &response);
+  bool try_forward_client_request(const zest::Envelope &inbound,
+                                  zest::ClientResponse &response);
+  void set_response_not_leader_locked(zest::ClientResponse &response) const;
+  void set_response_internal_error(zest::ClientResponse &response,
+                                   std::string_view message) const;
+  void set_response_timeout(zest::ClientResponse &response,
+                            std::string_view message) const;
+  void set_response_from_command_result(const CommandResult &result,
+                                        zest::ClientResponse &response) const;
+  std::optional<std::string>
+  build_command_line_from_legacy_request(const zest::Envelope &inbound) const;
   bool rebuild_state_machine_locked();
   void fill_leader_hint_locked(zest::ClientResponse &response) const;
 
@@ -194,8 +220,11 @@ private:
 
   std::unordered_map<std::string, std::uint64_t> next_index_by_peer_;
   std::unordered_map<std::string, std::uint64_t> match_index_by_peer_;
+  std::unordered_map<std::uint64_t, CommandResult> applied_results_;
 
-  std::unordered_map<std::string, std::string> kv_state_;
+  CommandRegistry command_registry_;
+  std::unique_ptr<CommandParser> command_parser_;
+  Store store_;
 
   std::chrono::steady_clock::time_point election_deadline_{};
   std::mt19937 rng_;

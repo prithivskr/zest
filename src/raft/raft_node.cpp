@@ -1,5 +1,6 @@
 #include "raft/raft_node.h"
 
+#include "commands/command_catalog.h"
 #include "messages.pb.h"
 
 #include <arpa/inet.h>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -188,6 +190,108 @@ bool parse_uint64_line(const std::string &line, std::uint64_t &value) {
   return true;
 }
 
+std::string quote_token_for_command(std::string_view value) {
+  std::ostringstream out;
+  out << '"';
+  for (const char c : value) {
+    if (c == '"' || c == '\\') {
+      out << '\\';
+    }
+    out << c;
+  }
+  out << '"';
+  return out.str();
+}
+
+std::string quote_string(std::string_view value) {
+  std::ostringstream out;
+  out << std::quoted(std::string(value));
+  return out.str();
+}
+
+std::optional<std::string> render_value(const StoreValue &value, bool quote) {
+  if (const auto *str_obj = std::get_if<StringObject>(&value)) {
+    const auto text = str_obj->to_string();
+    return quote ? quote_string(text) : text;
+  }
+  if (const auto *list_obj = std::get_if<ListObject>(&value)) {
+    std::ostringstream out;
+    out << "[";
+    for (std::size_t i = 0; i < list_obj->values.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(list_obj->values[i].to_string());
+    }
+    out << "]";
+    return out.str();
+  }
+  if (const auto *zset_obj = std::get_if<SortedSetObject>(&value)) {
+    std::ostringstream out;
+    out << "[";
+    const auto items = zset_obj->values.range_by_rank(0, -1);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << "[" << quote_string(items[i].item) << ", " << items[i].score
+          << "]";
+    }
+    out << "]";
+    return out.str();
+  }
+  if (const auto *set_obj = std::get_if<SetObject>(&value)) {
+    std::vector<std::string> members(set_obj->values.begin(),
+                                     set_obj->values.end());
+    std::sort(members.begin(), members.end());
+
+    std::ostringstream out;
+    out << "{";
+    for (std::size_t i = 0; i < members.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(members[i]);
+    }
+    out << "}";
+    return out.str();
+  }
+  if (const auto *hash_obj = std::get_if<HashObject>(&value)) {
+    std::vector<std::string> fields;
+    fields.reserve(hash_obj->values.size());
+    for (const auto &kv : hash_obj->values) {
+      fields.push_back(kv.first);
+    }
+    std::sort(fields.begin(), fields.end());
+
+    std::ostringstream out;
+    out << "{";
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      if (i > 0) {
+        out << ", ";
+      }
+      out << quote_string(fields[i]) << ": "
+          << quote_string(hash_obj->values.at(fields[i]).to_string());
+    }
+    out << "}";
+    return out.str();
+  }
+  return std::nullopt;
+}
+
+bool should_quote_scalar(CommandType type) {
+  return type == CommandType::Get || type == CommandType::LPop ||
+         type == CommandType::RPop || type == CommandType::LIndex ||
+         type == CommandType::ZScore || type == CommandType::ZIncrBy ||
+         type == CommandType::HGet;
+}
+
+std::chrono::milliseconds client_request_timeout(const RaftTimingConfig &timing) {
+  const int timeout_ms = std::max(
+      {timing.rpc_timeout_ms * 6, timing.heartbeat_interval_ms * 6, 1000});
+  return std::chrono::milliseconds(timeout_ms);
+}
+
 RaftNode::RaftNode(std::string node_id, int listen_port,
                    std::vector<RaftPeer> peers, RaftTimingConfig timing)
     : node_id_(std::move(node_id)),
@@ -199,12 +303,22 @@ RaftNode::RaftNode(std::string node_id, int listen_port,
       listen_port_(listen_port), peers_(std::move(peers)), timing_(timing),
       rng_(static_cast<std::uint32_t>(
           std::chrono::steady_clock::now().time_since_epoch().count() ^
-          std::hash<std::string>{}(node_id_))) {}
+          std::hash<std::string>{}(node_id_))) {
+  if (register_builtin_commands(command_registry_)) {
+    command_parser_ = std::make_unique<CommandParser>(command_registry_);
+  }
+}
 
 RaftNode::~RaftNode() { stop(); }
 
 bool RaftNode::start() {
   if (running_.exchange(true)) {
+    return false;
+  }
+
+  if (!command_parser_) {
+    log_line("Failed to initialize command registry/parser");
+    running_.store(false);
     return false;
   }
 
@@ -502,12 +616,19 @@ void RaftNode::apply_loop() {
         continue;
       }
 
-      const bool applied =
-          apply_command_locked(log_entries_[apply_index - 1].command);
+      CommandResult command_result;
+      const bool applied = apply_command_locked(log_entries_[apply_index - 1].command,
+                                                command_result);
       if (!applied) {
         std::ostringstream out;
         out << "Failed to apply command at index " << apply_index;
         log_line(out.str());
+        command_result.ok = false;
+        command_result.error_msg = "failed to apply command";
+      }
+      applied_results_[apply_index] = std::move(command_result);
+      if (apply_index > 4096) {
+        applied_results_.erase(apply_index - 4096);
       }
 
       last_applied_ = apply_index;
@@ -1661,40 +1782,325 @@ bool RaftNode::wait_for_apply(std::uint64_t index,
   return last_applied_ >= index;
 }
 
-bool RaftNode::apply_command_locked(const std::string &command_bytes) {
-  zest::Command command;
-  if (!command.ParseFromString(command_bytes)) {
+bool RaftNode::execute_command_locked(const ParsedCommand &command,
+                                      CommandResult &result) {
+  result = CommandResult{};
+  if (command.type == CommandType::Unknown) {
+    result.ok = false;
+    result.error_msg = "unsupported command";
+    return true;
+  }
+  if (command.type == CommandType::Replay) {
+    result.ok = false;
+    result.error_msg = "REPLAY is not supported in raft mode";
+    return true;
+  }
+
+  auto exec_result = store_.execute(command);
+  if (command.pipe_store_key.has_value() && exec_result.has_value()) {
+    store_.apply_set(*command.pipe_store_key, *exec_result);
+  }
+  result.raw_value = exec_result;
+
+  if (command.type == CommandType::Set || command.type == CommandType::Del ||
+      command.type == CommandType::Clear || command.type == CommandType::LTrim) {
+    result.ok = true;
+    result.rendered_value = "OK";
+    return true;
+  }
+
+  if (command.type == CommandType::LSet) {
+    if (exec_result.has_value()) {
+      result.ok = true;
+      result.rendered_value = "OK";
+    } else {
+      result.ok = false;
+      result.error_msg = "index out of range";
+    }
+    return true;
+  }
+
+  if (!exec_result.has_value()) {
+    result.ok = true;
+    result.rendered_value = "(nil)";
+    return true;
+  }
+
+  auto rendered = render_value(*exec_result, should_quote_scalar(command.type));
+  if (!rendered.has_value()) {
+    result.ok = true;
+    result.rendered_value = "(unsupported type)";
+    return true;
+  }
+
+  result.ok = true;
+  result.rendered_value = std::move(*rendered);
+  return true;
+}
+
+void RaftNode::set_response_not_leader_locked(
+    zest::ClientResponse &response) const {
+  response.set_ok(false);
+  response.set_error(zest::CLIENT_ERROR_NOT_LEADER);
+  response.set_error_msg("not leader");
+  fill_leader_hint_locked(response);
+}
+
+void RaftNode::set_response_internal_error(
+    zest::ClientResponse &response, std::string_view message) const {
+  response.set_ok(false);
+  response.set_error(zest::CLIENT_ERROR_INTERNAL);
+  response.set_error_msg(std::string(message));
+}
+
+void RaftNode::set_response_timeout(zest::ClientResponse &response,
+                                    std::string_view message) const {
+  response.set_ok(false);
+  response.set_error(zest::CLIENT_ERROR_TIMEOUT);
+  response.set_error_msg(std::string(message));
+}
+
+void RaftNode::set_response_from_command_result(
+    const CommandResult &result, zest::ClientResponse &response) const {
+  if (!result.ok) {
+    set_response_internal_error(response,
+                                result.error_msg.empty() ? "command failed"
+                                                         : result.error_msg);
+    return;
+  }
+
+  response.set_ok(true);
+  response.set_error(zest::CLIENT_ERROR_NONE);
+  response.set_error_msg("");
+  response.set_value(result.rendered_value);
+}
+
+std::optional<std::string> RaftNode::build_command_line_from_legacy_request(
+    const zest::Envelope &inbound) const {
+  if (inbound.has_client_put()) {
+    const auto &request = inbound.client_put();
+    return "SET " + request.key() + " " +
+           quote_token_for_command(request.value());
+  }
+  if (inbound.has_client_del()) {
+    const auto &request = inbound.client_del();
+    return "DEL " + request.key();
+  }
+  if (inbound.has_client_get()) {
+    const auto &request = inbound.client_get();
+    return "GET " + request.key();
+  }
+  return std::nullopt;
+}
+
+bool RaftNode::try_forward_client_request(const zest::Envelope &inbound,
+                                          zest::ClientResponse &response) {
+  std::optional<RaftPeer> leader_peer;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (role_ == Role::Leader) {
+      return false;
+    }
+    if (leader_id_.empty() || leader_id_ == node_id_) {
+      set_response_not_leader_locked(response);
+      return true;
+    }
+
+    for (const auto &peer : peers_) {
+      if (peer.id == leader_id_) {
+        leader_peer = peer;
+        break;
+      }
+    }
+    if (!leader_peer.has_value()) {
+      set_response_not_leader_locked(response);
+      return true;
+    }
+  }
+
+  zest::Envelope forwarded_request;
+  forwarded_request.CopyFrom(inbound);
+  forwarded_request.set_request_id(next_request_id_.fetch_add(1));
+  forwarded_request.clear_in_reply_to();
+  forwarded_request.set_from(node_id_);
+  forwarded_request.set_to(leader_peer->id);
+
+  zest::Envelope forwarded_response;
+  if (send_request_to_peer(*leader_peer, forwarded_request, forwarded_response) &&
+      forwarded_response.has_client_resp()) {
+    response.CopyFrom(forwarded_response.client_resp());
+    return true;
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    set_response_not_leader_locked(response);
+  }
+  if (response.error_msg().empty()) {
+    response.set_error_msg("failed to forward request to leader");
+  }
+
+  return true;
+}
+
+bool RaftNode::process_client_command_local(const std::string &command_line,
+                                            zest::ClientResponse &response) {
+  if (!command_parser_) {
+    set_response_internal_error(response, "command parser unavailable");
     return false;
   }
 
-  switch (command.type()) {
-  case zest::COMMAND_PUT:
-    kv_state_[command.key()] = command.value();
-    return true;
-  case zest::COMMAND_DELETE:
-    kv_state_.erase(command.key());
-    return true;
-  case zest::COMMAND_NOOP:
-    return true;
-  case zest::COMMAND_UNKNOWN:
-    return false;
-  case zest::CommandType_INT_MIN_SENTINEL_DO_NOT_USE_:
-  case zest::CommandType_INT_MAX_SENTINEL_DO_NOT_USE_:
+  auto parse_result = command_parser_->parse(command_line);
+  if (std::holds_alternative<ParseError>(parse_result)) {
+    const auto &error = std::get<ParseError>(parse_result);
+    set_response_internal_error(response,
+                                std::string("parse error: ") + error.message);
     return false;
   }
 
-  return false;
+  const ParsedCommand command = std::get<ParsedCommand>(parse_result);
+  if (command.type == CommandType::Replay) {
+    set_response_internal_error(response, "REPLAY is not supported in raft mode");
+    return false;
+  }
+
+  const auto timeout = client_request_timeout(timing_);
+  if (command.mutating) {
+    std::uint64_t term_snapshot = 0;
+    std::uint64_t entry_index = 0;
+    LocalAppendResult append_result = LocalAppendResult::kNotLeader;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      term_snapshot = current_term_;
+      append_result =
+          append_local_entry_locked(command_line, term_snapshot, entry_index);
+      if (append_result == LocalAppendResult::kNotLeader) {
+        set_response_not_leader_locked(response);
+      }
+    }
+
+    if (append_result == LocalAppendResult::kNotLeader) {
+      return true;
+    }
+    if (append_result == LocalAppendResult::kPersistFailed) {
+      set_response_internal_error(response, "failed to persist log entry");
+      return false;
+    }
+
+    if (!wait_for_commit_or_step_down(term_snapshot, entry_index, timeout)) {
+      bool still_leader = false;
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        still_leader = role_ == Role::Leader && current_term_ == term_snapshot;
+        if (!still_leader) {
+          set_response_not_leader_locked(response);
+        }
+      }
+      if (still_leader) {
+        set_response_timeout(response, "timed out waiting for commit");
+      }
+      return false;
+    }
+
+    if (!wait_for_apply(entry_index, timeout)) {
+      set_response_timeout(response, "timed out waiting for apply");
+      return false;
+    }
+
+    CommandResult command_result;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (role_ != Role::Leader || current_term_ != term_snapshot) {
+        set_response_not_leader_locked(response);
+        return true;
+      }
+
+      const auto it = applied_results_.find(entry_index);
+      if (it == applied_results_.end()) {
+        set_response_internal_error(response, "missing applied command result");
+        return false;
+      }
+      command_result = it->second;
+      applied_results_.erase(it);
+    }
+
+    set_response_from_command_result(command_result, response);
+    return command_result.ok;
+  }
+
+  std::uint64_t committed_snapshot = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (role_ != Role::Leader) {
+      set_response_not_leader_locked(response);
+      return true;
+    }
+    committed_snapshot = commit_index_;
+  }
+
+  if (!wait_for_apply(committed_snapshot, timeout)) {
+    set_response_timeout(response, "timed out waiting for apply");
+    return false;
+  }
+
+  CommandResult command_result;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (role_ != Role::Leader) {
+      set_response_not_leader_locked(response);
+      return true;
+    }
+    if (!execute_command_locked(command, command_result)) {
+      set_response_internal_error(response, "failed to execute command");
+      return false;
+    }
+  }
+
+  set_response_from_command_result(command_result, response);
+  return command_result.ok;
+}
+
+bool RaftNode::apply_command_locked(const std::string &command_bytes,
+                                    CommandResult &result) {
+  if (!command_parser_) {
+    result.ok = false;
+    result.error_msg = "command parser unavailable";
+    return false;
+  }
+
+  auto parse_result = command_parser_->parse(command_bytes);
+  if (std::holds_alternative<ParseError>(parse_result)) {
+    const auto &error = std::get<ParseError>(parse_result);
+    result.ok = false;
+    result.error_msg = std::string("parse error: ") + error.message;
+    return false;
+  }
+
+  const ParsedCommand command = std::get<ParsedCommand>(parse_result);
+  if (command.type == CommandType::Replay) {
+    result.ok = false;
+    result.error_msg = "REPLAY is not supported in raft mode";
+    return false;
+  }
+
+  return execute_command_locked(command, result);
 }
 
 bool RaftNode::rebuild_state_machine_locked() {
-  kv_state_.clear();
+  store_.apply_clear();
+  applied_results_.clear();
   last_applied_ = 0;
 
   const std::uint64_t target =
       std::min(commit_index_, static_cast<std::uint64_t>(log_entries_.size()));
   for (std::uint64_t index = 1; index <= target; ++index) {
-    if (!apply_command_locked(log_entries_[index - 1].command)) {
+    CommandResult result;
+    if (!apply_command_locked(log_entries_[index - 1].command, result)) {
       return false;
+    }
+    applied_results_[index] = std::move(result);
+    if (index > 4096) {
+      applied_results_.erase(index - 4096);
     }
     last_applied_ = index;
   }
