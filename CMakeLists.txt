@@ -96,7 +96,7 @@ add_executable(zest_raft_node
   src/raft/raft_node.cpp
 )
 target_include_directories(zest_raft_node PRIVATE src)
-target_link_libraries(zest_raft_node PRIVATE zest_proto Threads::Threads)
+target_link_libraries(zest_raft_node PRIVATE zest_lib Threads::Threads)
 
 include(CTest)
 

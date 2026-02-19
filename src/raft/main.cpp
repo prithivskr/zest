@@ -1,9 +1,19 @@
 #include "raft/raft_node.h"
 
+#include "messages.pb.h"
+
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -17,6 +27,136 @@ namespace {
 std::atomic<bool> g_should_stop{false};
 
 void signal_handler(int) { g_should_stop.store(true); }
+
+enum class IoStatus { kOk, kClosed, kError };
+
+IoStatus read_exact(int fd, void *buffer, std::size_t length) {
+  auto *bytes = static_cast<char *>(buffer);
+  std::size_t received = 0;
+  while (received < length) {
+    const ssize_t rc = ::recv(fd, bytes + received, length - received, 0);
+    if (rc == 0) {
+      return IoStatus::kClosed;
+    }
+    if (rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return IoStatus::kError;
+    }
+    received += static_cast<std::size_t>(rc);
+  }
+  return IoStatus::kOk;
+}
+
+bool write_exact(int fd, const void *buffer, std::size_t length) {
+  const auto *bytes = static_cast<const char *>(buffer);
+  std::size_t sent = 0;
+  while (sent < length) {
+    const ssize_t rc = ::send(fd, bytes + sent, length - sent, 0);
+    if (rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    sent += static_cast<std::size_t>(rc);
+  }
+  return true;
+}
+
+bool send_envelope(int fd, const zest::Envelope &message) {
+  std::string payload;
+  if (!message.SerializeToString(&payload)) {
+    return false;
+  }
+  if (payload.size() > std::numeric_limits<std::uint32_t>::max()) {
+    return false;
+  }
+
+  const std::uint32_t net_size =
+      htonl(static_cast<std::uint32_t>(payload.size()));
+  if (!write_exact(fd, &net_size, sizeof(net_size))) {
+    return false;
+  }
+  return write_exact(fd, payload.data(), payload.size());
+}
+
+IoStatus recv_envelope(int fd, zest::Envelope &message) {
+  std::uint32_t net_size = 0;
+  const IoStatus header_status = read_exact(fd, &net_size, sizeof(net_size));
+  if (header_status != IoStatus::kOk) {
+    return header_status;
+  }
+
+  const std::uint32_t payload_size = ntohl(net_size);
+  std::string payload(payload_size, '\0');
+  const IoStatus payload_status =
+      read_exact(fd, payload.data(), payload.size());
+  if (payload_status != IoStatus::kOk) {
+    return payload_status;
+  }
+
+  if (!message.ParseFromString(payload)) {
+    return IoStatus::kError;
+  }
+  return IoStatus::kOk;
+}
+
+int connect_to_server(const std::string &host, int port) {
+  addrinfo hints{};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+
+  addrinfo *results = nullptr;
+  const std::string port_string = std::to_string(port);
+  const int gai_rc =
+      ::getaddrinfo(host.c_str(), port_string.c_str(), &hints, &results);
+  if (gai_rc != 0) {
+    return -1;
+  }
+
+  int socket_fd = -1;
+  for (addrinfo *it = results; it != nullptr; it = it->ai_next) {
+    socket_fd = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (socket_fd < 0) {
+      continue;
+    }
+
+    if (::connect(socket_fd, it->ai_addr, it->ai_addrlen) == 0) {
+      break;
+    }
+
+    ::close(socket_fd);
+    socket_fd = -1;
+  }
+
+  ::freeaddrinfo(results);
+  return socket_fd;
+}
+
+void print_client_response(const zest::ClientResponse &response) {
+  if (response.ok()) {
+    std::cout << response.value() << "\n";
+    return;
+  }
+
+  std::cout << "(error) "
+            << (response.error_msg().empty() ? "request failed"
+                                             : response.error_msg());
+  if (response.error() == zest::CLIENT_ERROR_NOT_LEADER &&
+      response.has_leader_hint()) {
+    const auto &hint = response.leader_hint();
+    if (!hint.leader_id().empty()) {
+      std::cout << " (leader=" << hint.leader_id();
+      if (!hint.leader_addr().empty()) {
+        std::cout << "@" << hint.leader_addr();
+      }
+      std::cout << ")";
+    }
+  }
+  std::cout << "\n";
+}
 
 void print_usage(const char *program_name) {
   std::cerr << "Usage:\n"
@@ -179,10 +319,65 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  while (!g_should_stop.load()) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  int repl_fd = connect_to_server("127.0.0.1", *listen_port);
+  if (repl_fd < 0) {
+    std::cerr << "Failed to initialize node REPL connection\n";
+    node.stop();
+    return 1;
   }
 
+  std::cout << "Node " << node_id << " REPL is ready. Type QUIT to exit.\n";
+  std::cout << "All commands are routed through Raft and follower requests are "
+               "forwarded to leader.\n";
+
+  std::uint64_t request_id = 1;
+  std::string line;
+  while (!g_should_stop.load()) {
+    std::cout << node_id << "> " << std::flush;
+    if (!std::getline(std::cin, line)) {
+      break;
+    }
+
+    if (line.empty()) {
+      continue;
+    }
+
+    if (line == "QUIT" || line == "EXIT") {
+      break;
+    }
+
+    zest::Envelope outbound;
+    outbound.set_request_id(request_id);
+    outbound.set_from("repl-" + node_id);
+    outbound.set_to(node_id);
+
+    auto *client_cmd = outbound.mutable_client_cmd();
+    client_cmd->set_client_id("repl-" + node_id);
+    client_cmd->set_seq_num(request_id);
+    client_cmd->set_command(line);
+
+    if (!send_envelope(repl_fd, outbound)) {
+      std::cerr << "(error) failed to send request\n";
+      break;
+    }
+
+    zest::Envelope inbound;
+    const IoStatus status = recv_envelope(repl_fd, inbound);
+    if (status != IoStatus::kOk) {
+      std::cerr << "(error) failed to read response\n";
+      break;
+    }
+    if (!inbound.has_client_resp()) {
+      std::cerr << "(error) invalid response from node\n";
+      break;
+    }
+
+    print_client_response(inbound.client_resp());
+    ++request_id;
+  }
+
+  ::close(repl_fd);
   node.stop();
+  google::protobuf::ShutdownProtobufLibrary();
   return 0;
 }
