@@ -27,6 +27,7 @@
 #include <memory>
 #include <sstream>
 #include <string_view>
+#include <ctime>
 
 enum class IoStatus { kOk, kClosed, kError };
 
@@ -2260,7 +2261,25 @@ void RaftNode::become_follower_locked(std::uint64_t new_term) {
 
 void RaftNode::log_line(const std::string &line) {
   std::lock_guard<std::mutex> lock(log_mutex_);
-  const std::string formatted = "[" + node_id_ + "] " + line;
+  const auto now = std::chrono::system_clock::now();
+  const auto now_time = std::chrono::system_clock::to_time_t(now);
+  const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          now.time_since_epoch()) %
+                      1000;
+
+  std::tm local_tm{};
+#if defined(_WIN32)
+  localtime_s(&local_tm, &now_time);
+#else
+  localtime_r(&now_time, &local_tm);
+#endif
+
+  std::ostringstream ts;
+  ts << std::put_time(&local_tm, "%Y-%m-%d %H:%M:%S") << '.'
+     << std::setw(3) << std::setfill('0') << millis.count();
+
+  const std::string formatted =
+      "[" + ts.str() + "] [" + node_id_ + "] " + line;
   if (log_sink_) {
     log_sink_(formatted);
     return;

@@ -29,6 +29,11 @@ namespace {
 
 std::atomic<bool> g_should_stop{false};
 
+constexpr const char *kAnsiReset = "\x1b[0m";
+constexpr const char *kAnsiLogMeta = "\x1b[38;5;111m";
+constexpr const char *kAnsiRightPane = "\x1b[38;5;152m";
+constexpr const char *kAnsiInputRow = "\x1b[38;5;222m";
+
 void signal_handler(int) { g_should_stop.store(true); }
 
 enum class IoStatus { kOk, kClosed, kError };
@@ -331,6 +336,11 @@ public:
   [[nodiscard]] bool enabled() const { return enabled_; }
 
 private:
+  struct StyledLogLine {
+    std::string text;
+    int metadata_prefix_chars = 0;
+  };
+
   static constexpr std::size_t kMaxHistoryLines = 1000;
 
   static std::string sanitize(const std::string &line) {
@@ -386,6 +396,60 @@ private:
       for (auto chunk_it = chunks.rbegin(); chunk_it != chunks.rend();
            ++chunk_it) {
         reversed.push_back(*chunk_it);
+        if (static_cast<int>(reversed.size()) >= visible_rows) {
+          break;
+        }
+      }
+      if (static_cast<int>(reversed.size()) >= visible_rows) {
+        break;
+      }
+    }
+
+    std::reverse(reversed.begin(), reversed.end());
+    return reversed;
+  }
+
+  static int log_metadata_prefix_length(const std::string &line) {
+    std::size_t pos = 0;
+    int groups = 0;
+
+    while (groups < 2 && pos < line.size() && line[pos] == '[') {
+      const std::size_t close = line.find(']', pos + 1);
+      if (close == std::string::npos) {
+        break;
+      }
+      pos = close + 1;
+      if (pos < line.size() && line[pos] == ' ') {
+        ++pos;
+      }
+      ++groups;
+    }
+
+    return static_cast<int>(pos);
+  }
+
+  static std::vector<StyledLogLine>
+  collect_visible_log_lines(const std::deque<std::string> &history, int width,
+                            int visible_rows) {
+    if (visible_rows <= 0 || width <= 0) {
+      return {};
+    }
+
+    std::vector<StyledLogLine> reversed;
+    reversed.reserve(static_cast<std::size_t>(visible_rows));
+
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+      const int metadata_len = log_metadata_prefix_length(*it);
+      for (std::size_t pos = 0; pos < it->size() || (pos == 0 && it->empty());
+           pos += static_cast<std::size_t>(width)) {
+        StyledLogLine chunk;
+        chunk.text = it->substr(pos, static_cast<std::size_t>(width));
+        chunk.metadata_prefix_chars = 0;
+        if (static_cast<int>(pos) < metadata_len) {
+          chunk.metadata_prefix_chars =
+              std::min(width, metadata_len - static_cast<int>(pos));
+        }
+        reversed.push_back(std::move(chunk));
         if (static_cast<int>(reversed.size()) >= visible_rows) {
           break;
         }
@@ -480,9 +544,10 @@ private:
     const int inner_h = std::max(1, rows - 2);
 
     const auto left_lines =
-        collect_visible_lines(left_history_, left_inner_w, inner_h);
+        collect_visible_log_lines(left_history_, left_inner_w, inner_h);
     for (int i = 0; i < static_cast<int>(left_lines.size()); ++i) {
-      write_text(canvas, left_x + 1, top_y + 1 + i, left_lines[static_cast<std::size_t>(i)]);
+      write_text(canvas, left_x + 1, top_y + 1 + i,
+                 left_lines[static_cast<std::size_t>(i)].text);
     }
 
     const int right_output_rows = std::max(0, inner_h - 1);
@@ -501,7 +566,41 @@ private:
 
     std::cout << "\x1b[?25l\x1b[2J\x1b[H";
     for (int row = 0; row < rows; ++row) {
-      std::cout << canvas[static_cast<std::size_t>(row)];
+      const std::string &full_row = canvas[static_cast<std::size_t>(row)];
+      for (int col = 0; col < cols; ++col) {
+        const char ch = full_row[static_cast<std::size_t>(col)];
+
+        const bool in_left_content =
+            row >= top_y + 1 && row <= top_y + rows - 2 && col >= left_x + 1 &&
+            col <= left_x + left_w - 2;
+        const bool in_right_output_content =
+            row >= top_y + 1 && row <= top_y + rows - 3 && col >= right_x + 1 &&
+            col <= right_x + right_w - 2;
+        const bool in_right_input_content =
+            row == input_row && col >= right_x + 1 && col <= right_x + right_w - 2;
+
+        int left_line_index = row - (top_y + 1);
+        int left_col_offset = col - (left_x + 1);
+        bool in_left_metadata = false;
+        if (in_left_content && left_line_index >= 0 &&
+            left_line_index < static_cast<int>(left_lines.size()) &&
+            left_col_offset >= 0) {
+          in_left_metadata =
+              left_col_offset <
+              left_lines[static_cast<std::size_t>(left_line_index)]
+                  .metadata_prefix_chars;
+        }
+
+        if (in_left_metadata && ch != ' ') {
+          std::cout << kAnsiLogMeta << ch << kAnsiReset;
+        } else if (in_right_input_content && ch != ' ') {
+          std::cout << kAnsiInputRow << ch << kAnsiReset;
+        } else if (in_right_output_content && ch != ' ') {
+          std::cout << kAnsiRightPane << ch << kAnsiReset;
+        } else {
+          std::cout << ch;
+        }
+      }
       if (row + 1 < rows) {
         std::cout << '\n';
       }
