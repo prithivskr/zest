@@ -25,7 +25,6 @@
 #include <string_view>
 #include <vector>
 
-namespace {
 
 std::atomic<bool> g_should_stop{false};
 
@@ -432,6 +431,117 @@ private:
   }
 
   static std::vector<StyledLogLine>
+  wrap_log_line_with_hanging_indent(const std::string &line, int width) {
+    if (width <= 0) {
+      return {};
+    }
+
+    if (line.empty()) {
+      return {StyledLogLine{"", 0}};
+    }
+
+    const int metadata_len = std::clamp(log_metadata_prefix_length(line), 0,
+                                        static_cast<int>(line.size()));
+    const std::string metadata =
+        line.substr(0, static_cast<std::size_t>(metadata_len));
+    const std::string message =
+        line.substr(static_cast<std::size_t>(metadata_len));
+
+    std::vector<std::string> tokens;
+    tokens.reserve(16);
+    std::string current_token;
+    for (const char c : message) {
+      if (c == ' ') {
+        if (!current_token.empty()) {
+          tokens.push_back(std::move(current_token));
+          current_token.clear();
+        }
+      } else {
+        current_token.push_back(c);
+      }
+    }
+    if (!current_token.empty()) {
+      tokens.push_back(std::move(current_token));
+    }
+
+    std::vector<StyledLogLine> wrapped;
+    wrapped.reserve(std::max<std::size_t>(1, tokens.size()));
+
+    std::size_t token_index = 0;
+    std::string carry_token;
+    auto ensure_token = [&]() {
+      if (carry_token.empty() && token_index < tokens.size()) {
+        carry_token = tokens[token_index];
+      }
+    };
+
+    auto consume_token_if_fully_used = [&]() {
+      if (carry_token.empty() && token_index < tokens.size()) {
+        ++token_index;
+      }
+    };
+
+    auto append_wrapped_line = [&](std::string line_text, int capacity,
+                                   bool first_line) {
+      bool first_word_in_line = true;
+
+      while (token_index < tokens.size() || !carry_token.empty()) {
+        ensure_token();
+        if (capacity <= 0 || carry_token.empty()) {
+          break;
+        }
+
+        const int needed =
+            (first_word_in_line ? 0 : 1) + static_cast<int>(carry_token.size());
+        if (needed <= capacity) {
+          if (!first_word_in_line) {
+            line_text.push_back(' ');
+            --capacity;
+          }
+          line_text += carry_token;
+          capacity -= static_cast<int>(carry_token.size());
+          carry_token.clear();
+          consume_token_if_fully_used();
+          first_word_in_line = false;
+          continue;
+        }
+
+        if (first_word_in_line) {
+          const int take = std::max(1, capacity);
+          line_text += carry_token.substr(0, static_cast<std::size_t>(take));
+          carry_token.erase(0, static_cast<std::size_t>(take));
+          capacity -= take;
+          first_word_in_line = false;
+          consume_token_if_fully_used();
+        }
+        break;
+      }
+
+      StyledLogLine out_line;
+      out_line.text = std::move(line_text);
+      out_line.metadata_prefix_chars =
+          first_line
+              ? std::min(metadata_len, static_cast<int>(out_line.text.size()))
+              : 0;
+      wrapped.push_back(std::move(out_line));
+    };
+
+    const int first_capacity =
+        std::max(0, width - static_cast<int>(metadata.size()));
+    append_wrapped_line(metadata, first_capacity, true);
+
+    const int indent = std::min(metadata_len, std::max(0, width - 1));
+    const std::string indent_text(static_cast<std::size_t>(indent), ' ');
+    const int continuation_capacity = std::max(1, width - indent);
+
+    while (token_index < tokens.size() || !carry_token.empty()) {
+      append_wrapped_line(indent_text, continuation_capacity, false);
+    }
+
+    return wrapped;
+  }
+
+  static std::vector<StyledLogLine>
   collect_visible_log_lines(const std::deque<std::string> &history, int width,
                             int visible_rows) {
     if (visible_rows <= 0 || width <= 0) {
@@ -442,17 +552,10 @@ private:
     reversed.reserve(static_cast<std::size_t>(visible_rows));
 
     for (auto it = history.rbegin(); it != history.rend(); ++it) {
-      const int metadata_len = log_metadata_prefix_length(*it);
-      for (std::size_t pos = 0; pos < it->size() || (pos == 0 && it->empty());
-           pos += static_cast<std::size_t>(width)) {
-        StyledLogLine chunk;
-        chunk.text = it->substr(pos, static_cast<std::size_t>(width));
-        chunk.metadata_prefix_chars = 0;
-        if (static_cast<int>(pos) < metadata_len) {
-          chunk.metadata_prefix_chars =
-              std::min(width, metadata_len - static_cast<int>(pos));
-        }
-        reversed.push_back(std::move(chunk));
+      auto wrapped = wrap_log_line_with_hanging_indent(*it, width);
+      for (auto chunk_it = wrapped.rbegin(); chunk_it != wrapped.rend();
+           ++chunk_it) {
+        reversed.push_back(*chunk_it);
         if (static_cast<int>(reversed.size()) >= visible_rows) {
           break;
         }
@@ -549,8 +652,17 @@ private:
         std::string(static_cast<std::size_t>(cols), ' '));
 
     const int gap = 1;
-    const int left_w = std::max(18, (cols - gap) / 2);
-    const int right_w = std::max(18, cols - gap - left_w);
+    const int usable_cols = cols - gap;
+    int left_w = std::max(18, (usable_cols * 3) / 5);
+    int right_w = usable_cols - left_w;
+    if (right_w < 18) {
+      right_w = 18;
+      left_w = usable_cols - right_w;
+    }
+    if (left_w < 18) {
+      left_w = 18;
+      right_w = usable_cols - left_w;
+    }
 
     const int left_x = 0;
     const int right_x = left_w + gap;
@@ -748,8 +860,6 @@ std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
 
   return std::nullopt;
 }
-
-} // namespace
 
 int main(int argc, char **argv) {
   if (argc < 3) {
