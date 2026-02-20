@@ -336,6 +336,8 @@ public:
   [[nodiscard]] bool enabled() const { return enabled_; }
 
 private:
+  enum class CellStyle { kDefault, kLogMeta, kRightOutput, kRightInput };
+
   struct StyledLogLine {
     std::string text;
     int metadata_prefix_chars = 0;
@@ -375,7 +377,8 @@ private:
     }
 
     std::vector<std::string> wrapped;
-    for (std::size_t pos = 0; pos < line.size(); pos += static_cast<std::size_t>(width)) {
+    for (std::size_t pos = 0; pos < line.size();
+         pos += static_cast<std::size_t>(width)) {
       wrapped.push_back(line.substr(pos, static_cast<std::size_t>(width)));
     }
     return wrapped;
@@ -484,8 +487,7 @@ private:
       return;
     }
 
-    write_text(canvas, x, y, "+" + std::string(std::max(0, w - 2), '-') +
-                                "+");
+    write_text(canvas, x, y, "+" + std::string(std::max(0, w - 2), '-') + "+");
     for (int row = y + 1; row < y + h - 1; ++row) {
       write_text(canvas, x, row, "|");
       write_text(canvas, x + w - 1, row, "|");
@@ -511,6 +513,24 @@ private:
     return text.substr(text.size() - static_cast<std::size_t>(width));
   }
 
+  static void append_styled_char(std::string &out, CellStyle &active_style,
+                                 CellStyle next_style, char ch) {
+    if (active_style != next_style) {
+      if (active_style != CellStyle::kDefault) {
+        out += kAnsiReset;
+      }
+      if (next_style == CellStyle::kLogMeta) {
+        out += kAnsiLogMeta;
+      } else if (next_style == CellStyle::kRightOutput) {
+        out += kAnsiRightPane;
+      } else if (next_style == CellStyle::kRightInput) {
+        out += kAnsiInputRow;
+      }
+      active_style = next_style;
+    }
+    out.push_back(ch);
+  }
+
   void render_locked() {
     if (!enabled_) {
       return;
@@ -524,9 +544,9 @@ private:
 
     const int cols = std::max(40, static_cast<int>(ws.ws_col));
     const int rows = std::max(10, static_cast<int>(ws.ws_row));
-    std::vector<std::string> canvas(static_cast<std::size_t>(rows),
-                                    std::string(static_cast<std::size_t>(cols),
-                                                ' '));
+    std::vector<std::string> canvas(
+        static_cast<std::size_t>(rows),
+        std::string(static_cast<std::size_t>(cols), ' '));
 
     const int gap = 1;
     const int left_w = std::max(18, (cols - gap) / 2);
@@ -564,9 +584,13 @@ private:
     const int input_row = top_y + rows - 2;
     write_text(canvas, right_x + 1, input_row, visible_input);
 
-    std::cout << "\x1b[?25l\x1b[2J\x1b[H";
+    std::vector<std::string> styled_rows(static_cast<std::size_t>(rows));
     for (int row = 0; row < rows; ++row) {
       const std::string &full_row = canvas[static_cast<std::size_t>(row)];
+      std::string styled_row;
+      styled_row.reserve(static_cast<std::size_t>(cols * 2));
+      CellStyle active_style = CellStyle::kDefault;
+
       for (int col = 0; col < cols; ++col) {
         const char ch = full_row[static_cast<std::size_t>(col)];
 
@@ -576,8 +600,9 @@ private:
         const bool in_right_output_content =
             row >= top_y + 1 && row <= top_y + rows - 3 && col >= right_x + 1 &&
             col <= right_x + right_w - 2;
-        const bool in_right_input_content =
-            row == input_row && col >= right_x + 1 && col <= right_x + right_w - 2;
+        const bool in_right_input_content = row == input_row &&
+                                            col >= right_x + 1 &&
+                                            col <= right_x + right_w - 2;
 
         int left_line_index = row - (top_y + 1);
         int left_col_offset = col - (left_x + 1);
@@ -591,26 +616,49 @@ private:
                   .metadata_prefix_chars;
         }
 
+        CellStyle next_style = CellStyle::kDefault;
         if (in_left_metadata && ch != ' ') {
-          std::cout << kAnsiLogMeta << ch << kAnsiReset;
+          next_style = CellStyle::kLogMeta;
         } else if (in_right_input_content && ch != ' ') {
-          std::cout << kAnsiInputRow << ch << kAnsiReset;
+          next_style = CellStyle::kRightInput;
         } else if (in_right_output_content && ch != ' ') {
-          std::cout << kAnsiRightPane << ch << kAnsiReset;
-        } else {
-          std::cout << ch;
+          next_style = CellStyle::kRightOutput;
         }
+        append_styled_char(styled_row, active_style, next_style, ch);
       }
-      if (row + 1 < rows) {
-        std::cout << '\n';
+      if (active_style != CellStyle::kDefault) {
+        styled_row += kAnsiReset;
+      }
+      styled_rows[static_cast<std::size_t>(row)] = std::move(styled_row);
+    }
+
+    const bool size_changed =
+        rows != previous_rows_count_ || cols != previous_cols_;
+    std::cout << "\x1b[?25l";
+    if (size_changed) {
+      std::cout << "\x1b[2J";
+      previous_rows_.clear();
+    }
+
+    for (int row = 0; row < rows; ++row) {
+      const std::size_t row_index = static_cast<std::size_t>(row);
+      const bool row_changed =
+          row_index >= previous_rows_.size() ||
+          previous_rows_[row_index] != styled_rows[row_index];
+      if (size_changed || row_changed) {
+        std::cout << "\x1b[" << (row + 1) << ";1H" << styled_rows[row_index];
       }
     }
 
-    const int cursor_col_zero = right_x + 1 +
-                                std::min(right_inner_w,
-                                         static_cast<int>(visible_input.size()));
+    const int cursor_col_zero =
+        right_x + 1 +
+        std::min(right_inner_w, static_cast<int>(visible_input.size()));
     const int cursor_row_one = input_row + 1;
     const int cursor_col_one = cursor_col_zero + 1;
+
+    previous_rows_ = std::move(styled_rows);
+    previous_rows_count_ = rows;
+    previous_cols_ = cols;
 
     std::cout << "\x1b[" << cursor_row_one << ";" << cursor_col_one << "H"
               << "\x1b[?25h" << std::flush;
@@ -622,6 +670,9 @@ private:
   std::deque<std::string> left_history_;
   std::deque<std::string> right_history_;
   std::string input_line_;
+  std::vector<std::string> previous_rows_;
+  int previous_rows_count_ = 0;
+  int previous_cols_ = 0;
 };
 
 std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
