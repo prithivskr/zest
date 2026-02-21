@@ -110,6 +110,14 @@ class LogEntry;
 struct LogEntryDefaultTypeInternal;
 extern LogEntryDefaultTypeInternal _LogEntry_default_instance_;
 extern const ::google::protobuf::internal::ClassDataFull LogEntry_class_data_;
+class ReadIndexRequest;
+struct ReadIndexRequestDefaultTypeInternal;
+extern ReadIndexRequestDefaultTypeInternal _ReadIndexRequest_default_instance_;
+extern const ::google::protobuf::internal::ClassDataFull ReadIndexRequest_class_data_;
+class ReadIndexResponse;
+struct ReadIndexResponseDefaultTypeInternal;
+extern ReadIndexResponseDefaultTypeInternal _ReadIndexResponse_default_instance_;
+extern const ::google::protobuf::internal::ClassDataFull ReadIndexResponse_class_data_;
 class RequestVote;
 struct RequestVoteDefaultTypeInternal;
 extern RequestVoteDefaultTypeInternal _RequestVote_default_instance_;
@@ -688,6 +696,444 @@ class RequestVote final : public ::google::protobuf::Message
 extern const ::google::protobuf::internal::ClassDataFull RequestVote_class_data_;
 // -------------------------------------------------------------------
 
+class ReadIndexResponse final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:zest.ReadIndexResponse) */ {
+ public:
+  inline ReadIndexResponse() : ReadIndexResponse(nullptr) {}
+  ~ReadIndexResponse() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(ReadIndexResponse* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(ReadIndexResponse));
+  }
+#endif
+
+  template <typename = void>
+  explicit PROTOBUF_CONSTEXPR ReadIndexResponse(::google::protobuf::internal::ConstantInitialized);
+
+  inline ReadIndexResponse(const ReadIndexResponse& from) : ReadIndexResponse(nullptr, from) {}
+  inline ReadIndexResponse(ReadIndexResponse&& from) noexcept
+      : ReadIndexResponse(nullptr, ::std::move(from)) {}
+  inline ReadIndexResponse& operator=(const ReadIndexResponse& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline ReadIndexResponse& operator=(ReadIndexResponse&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL mutable_unknown_fields()
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  static const ReadIndexResponse& default_instance() {
+    return *reinterpret_cast<const ReadIndexResponse*>(
+        &_ReadIndexResponse_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages = 14;
+  friend void swap(ReadIndexResponse& a, ReadIndexResponse& b) { a.Swap(&b); }
+  inline void Swap(ReadIndexResponse* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(ReadIndexResponse* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  ReadIndexResponse* PROTOBUF_NONNULL New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<ReadIndexResponse>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const ReadIndexResponse& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const ReadIndexResponse& from) { ReadIndexResponse::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ::size_t ByteSizeLong() const final;
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  int GetCachedSize() const { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(ReadIndexResponse* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "zest.ReadIndexResponse"; }
+
+  explicit ReadIndexResponse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  ReadIndexResponse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ReadIndexResponse& from);
+  ReadIndexResponse(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ReadIndexResponse&& from) noexcept
+      : ReadIndexResponse(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_();
+
+  ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kLeaderIdFieldNumber = 4,
+    kTermFieldNumber = 1,
+    kReadIndexFieldNumber = 3,
+    kSuccessFieldNumber = 2,
+  };
+  // string leader_id = 4;
+  void clear_leader_id() ;
+  const ::std::string& leader_id() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_leader_id(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_leader_id();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_leader_id();
+  void set_allocated_leader_id(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_leader_id() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_leader_id(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_leader_id();
+
+  public:
+  // uint64 term = 1;
+  void clear_term() ;
+  ::uint64_t term() const;
+  void set_term(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_term() const;
+  void _internal_set_term(::uint64_t value);
+
+  public:
+  // uint64 read_index = 3;
+  void clear_read_index() ;
+  ::uint64_t read_index() const;
+  void set_read_index(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_read_index() const;
+  void _internal_set_read_index(::uint64_t value);
+
+  public:
+  // bool success = 2;
+  void clear_success() ;
+  bool success() const;
+  void set_success(bool value);
+
+  private:
+  bool _internal_success() const;
+  void _internal_set_success(bool value);
+
+  public:
+  // @@protoc_insertion_point(class_scope:zest.ReadIndexResponse)
+ private:
+  class _Internal;
+  friend class ::google::protobuf::internal::TcParser;
+  static const ::google::protobuf::internal::TcParseTable<2, 4,
+                                   0, 40,
+                                   2>
+      _table_;
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const ReadIndexResponse& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr leader_id_;
+    ::uint64_t term_;
+    ::uint64_t read_index_;
+    bool success_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_messages_2eproto;
+};
+
+extern const ::google::protobuf::internal::ClassDataFull ReadIndexResponse_class_data_;
+// -------------------------------------------------------------------
+
+class ReadIndexRequest final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:zest.ReadIndexRequest) */ {
+ public:
+  inline ReadIndexRequest() : ReadIndexRequest(nullptr) {}
+  ~ReadIndexRequest() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(ReadIndexRequest* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(ReadIndexRequest));
+  }
+#endif
+
+  template <typename = void>
+  explicit PROTOBUF_CONSTEXPR ReadIndexRequest(::google::protobuf::internal::ConstantInitialized);
+
+  inline ReadIndexRequest(const ReadIndexRequest& from) : ReadIndexRequest(nullptr, from) {}
+  inline ReadIndexRequest(ReadIndexRequest&& from) noexcept
+      : ReadIndexRequest(nullptr, ::std::move(from)) {}
+  inline ReadIndexRequest& operator=(const ReadIndexRequest& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline ReadIndexRequest& operator=(ReadIndexRequest&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL mutable_unknown_fields()
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  static const ReadIndexRequest& default_instance() {
+    return *reinterpret_cast<const ReadIndexRequest*>(
+        &_ReadIndexRequest_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages = 13;
+  friend void swap(ReadIndexRequest& a, ReadIndexRequest& b) { a.Swap(&b); }
+  inline void Swap(ReadIndexRequest* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(ReadIndexRequest* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  ReadIndexRequest* PROTOBUF_NONNULL New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<ReadIndexRequest>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const ReadIndexRequest& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const ReadIndexRequest& from) { ReadIndexRequest::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ::size_t ByteSizeLong() const final;
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  int GetCachedSize() const { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(ReadIndexRequest* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "zest.ReadIndexRequest"; }
+
+  explicit ReadIndexRequest(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  ReadIndexRequest(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ReadIndexRequest& from);
+  ReadIndexRequest(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ReadIndexRequest&& from) noexcept
+      : ReadIndexRequest(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_();
+
+  ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kRequesterIdFieldNumber = 2,
+    kTermFieldNumber = 1,
+  };
+  // string requester_id = 2;
+  void clear_requester_id() ;
+  const ::std::string& requester_id() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_requester_id(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_requester_id();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_requester_id();
+  void set_allocated_requester_id(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_requester_id() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_requester_id(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_requester_id();
+
+  public:
+  // uint64 term = 1;
+  void clear_term() ;
+  ::uint64_t term() const;
+  void set_term(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_term() const;
+  void _internal_set_term(::uint64_t value);
+
+  public:
+  // @@protoc_insertion_point(class_scope:zest.ReadIndexRequest)
+ private:
+  class _Internal;
+  friend class ::google::protobuf::internal::TcParser;
+  static const ::google::protobuf::internal::TcParseTable<1, 2,
+                                   0, 42,
+                                   2>
+      _table_;
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const ReadIndexRequest& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr requester_id_;
+    ::uint64_t term_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_messages_2eproto;
+};
+
+extern const ::google::protobuf::internal::ClassDataFull ReadIndexRequest_class_data_;
+// -------------------------------------------------------------------
+
 class LogEntry final : public ::google::protobuf::Message
 /* @@protoc_insertion_point(class_definition:zest.LogEntry) */ {
  public:
@@ -962,7 +1408,7 @@ class LeaderHint final : public ::google::protobuf::Message
     return *reinterpret_cast<const LeaderHint*>(
         &_LeaderHint_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 13;
+  static constexpr int kIndexInFileMessages = 15;
   friend void swap(LeaderHint& a, LeaderHint& b) { a.Swap(&b); }
   inline void Swap(LeaderHint* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3098,7 +3544,7 @@ class ClientResponse final : public ::google::protobuf::Message
     return *reinterpret_cast<const ClientResponse*>(
         &_ClientResponse_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 14;
+  static constexpr int kIndexInFileMessages = 16;
   friend void swap(ClientResponse& a, ClientResponse& b) { a.Swap(&b); }
   inline void Swap(ClientResponse* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3625,6 +4071,8 @@ class Envelope final : public ::google::protobuf::Message
     kClientDel = 12,
     kClientResp = 13,
     kClientCmd = 14,
+    kReadIndexReq = 15,
+    kReadIndexResp = 16,
     BODY_NOT_SET = 0,
   };
   static constexpr int kIndexInFileMessages = 0;
@@ -3729,6 +4177,8 @@ class Envelope final : public ::google::protobuf::Message
     kClientDelFieldNumber = 12,
     kClientRespFieldNumber = 13,
     kClientCmdFieldNumber = 14,
+    kReadIndexReqFieldNumber = 15,
+    kReadIndexRespFieldNumber = 16,
   };
   // string from = 102;
   void clear_from() ;
@@ -3989,6 +4439,44 @@ class Envelope final : public ::google::protobuf::Message
   ::zest::ClientCommand* PROTOBUF_NONNULL _internal_mutable_client_cmd();
 
   public:
+  // .zest.ReadIndexRequest read_index_req = 15;
+  bool has_read_index_req() const;
+  private:
+  bool _internal_has_read_index_req() const;
+
+  public:
+  void clear_read_index_req() ;
+  const ::zest::ReadIndexRequest& read_index_req() const;
+  [[nodiscard]] ::zest::ReadIndexRequest* PROTOBUF_NULLABLE release_read_index_req();
+  ::zest::ReadIndexRequest* PROTOBUF_NONNULL mutable_read_index_req();
+  void set_allocated_read_index_req(::zest::ReadIndexRequest* PROTOBUF_NULLABLE value);
+  void unsafe_arena_set_allocated_read_index_req(::zest::ReadIndexRequest* PROTOBUF_NULLABLE value);
+  ::zest::ReadIndexRequest* PROTOBUF_NULLABLE unsafe_arena_release_read_index_req();
+
+  private:
+  const ::zest::ReadIndexRequest& _internal_read_index_req() const;
+  ::zest::ReadIndexRequest* PROTOBUF_NONNULL _internal_mutable_read_index_req();
+
+  public:
+  // .zest.ReadIndexResponse read_index_resp = 16;
+  bool has_read_index_resp() const;
+  private:
+  bool _internal_has_read_index_resp() const;
+
+  public:
+  void clear_read_index_resp() ;
+  const ::zest::ReadIndexResponse& read_index_resp() const;
+  [[nodiscard]] ::zest::ReadIndexResponse* PROTOBUF_NULLABLE release_read_index_resp();
+  ::zest::ReadIndexResponse* PROTOBUF_NONNULL mutable_read_index_resp();
+  void set_allocated_read_index_resp(::zest::ReadIndexResponse* PROTOBUF_NULLABLE value);
+  void unsafe_arena_set_allocated_read_index_resp(::zest::ReadIndexResponse* PROTOBUF_NULLABLE value);
+  ::zest::ReadIndexResponse* PROTOBUF_NULLABLE unsafe_arena_release_read_index_resp();
+
+  private:
+  const ::zest::ReadIndexResponse& _internal_read_index_resp() const;
+  ::zest::ReadIndexResponse* PROTOBUF_NONNULL _internal_mutable_read_index_resp();
+
+  public:
   void clear_body();
   BodyCase body_case() const;
   // @@protoc_insertion_point(class_scope:zest.Envelope)
@@ -4005,11 +4493,13 @@ class Envelope final : public ::google::protobuf::Message
   void set_has_client_del();
   void set_has_client_resp();
   void set_has_client_cmd();
+  void set_has_read_index_req();
+  void set_has_read_index_resp();
   inline bool has_body() const;
   inline void clear_has_body();
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<2, 15,
-                                   11, 36,
+  static const ::google::protobuf::internal::TcParseTable<2, 17,
+                                   13, 44,
                                    7>
       _table_;
 
@@ -4048,6 +4538,8 @@ class Envelope final : public ::google::protobuf::Message
       ::google::protobuf::Message* PROTOBUF_NULLABLE client_del_;
       ::google::protobuf::Message* PROTOBUF_NULLABLE client_resp_;
       ::google::protobuf::Message* PROTOBUF_NULLABLE client_cmd_;
+      ::google::protobuf::Message* PROTOBUF_NULLABLE read_index_req_;
+      ::google::protobuf::Message* PROTOBUF_NULLABLE read_index_resp_;
     } body_;
     ::uint32_t _oneof_case_[1];
     PROTOBUF_TSAN_DECLARE_MEMBER
@@ -5153,6 +5645,170 @@ inline ::zest::ClientCommand* PROTOBUF_NONNULL Envelope::mutable_client_cmd()
     ABSL_ATTRIBUTE_LIFETIME_BOUND {
   ::zest::ClientCommand* _msg = _internal_mutable_client_cmd();
   // @@protoc_insertion_point(field_mutable:zest.Envelope.client_cmd)
+  return _msg;
+}
+
+// .zest.ReadIndexRequest read_index_req = 15;
+inline bool Envelope::has_read_index_req() const {
+  return body_case() == kReadIndexReq;
+}
+inline bool Envelope::_internal_has_read_index_req() const {
+  return body_case() == kReadIndexReq;
+}
+inline void Envelope::set_has_read_index_req() {
+  _impl_._oneof_case_[0] = kReadIndexReq;
+}
+inline void Envelope::clear_read_index_req() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (body_case() == kReadIndexReq) {
+    if (GetArena() == nullptr) {
+      delete _impl_.body_.read_index_req_;
+    } else if (::google::protobuf::internal::DebugHardenClearOneofMessageOnArena()) {
+      ::google::protobuf::internal::MaybePoisonAfterClear(_impl_.body_.read_index_req_);
+    }
+    clear_has_body();
+  }
+}
+inline ::zest::ReadIndexRequest* PROTOBUF_NULLABLE Envelope::release_read_index_req() {
+  // @@protoc_insertion_point(field_release:zest.Envelope.read_index_req)
+  if (body_case() == kReadIndexReq) {
+    clear_has_body();
+    auto* temp = reinterpret_cast<::zest::ReadIndexRequest*>(_impl_.body_.read_index_req_);
+    if (GetArena() != nullptr) {
+      temp = ::google::protobuf::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.body_.read_index_req_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::zest::ReadIndexRequest& Envelope::_internal_read_index_req() const {
+  return body_case() == kReadIndexReq ? static_cast<const ::zest::ReadIndexRequest&>(*reinterpret_cast<::zest::ReadIndexRequest*>(_impl_.body_.read_index_req_))
+                     : reinterpret_cast<const ::zest::ReadIndexRequest&>(::zest::_ReadIndexRequest_default_instance_);
+}
+inline const ::zest::ReadIndexRequest& Envelope::read_index_req() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:zest.Envelope.read_index_req)
+  return _internal_read_index_req();
+}
+inline ::zest::ReadIndexRequest* PROTOBUF_NULLABLE Envelope::unsafe_arena_release_read_index_req() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:zest.Envelope.read_index_req)
+  if (body_case() == kReadIndexReq) {
+    clear_has_body();
+    auto* temp = reinterpret_cast<::zest::ReadIndexRequest*>(_impl_.body_.read_index_req_);
+    _impl_.body_.read_index_req_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void Envelope::unsafe_arena_set_allocated_read_index_req(
+    ::zest::ReadIndexRequest* PROTOBUF_NULLABLE value) {
+  // We rely on the oneof clear method to free the earlier contents
+  // of this oneof. We can directly use the pointer we're given to
+  // set the new value.
+  clear_body();
+  if (value) {
+    set_has_read_index_req();
+    _impl_.body_.read_index_req_ = reinterpret_cast<::google::protobuf::Message*>(value);
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:zest.Envelope.read_index_req)
+}
+inline ::zest::ReadIndexRequest* PROTOBUF_NONNULL Envelope::_internal_mutable_read_index_req() {
+  if (body_case() != kReadIndexReq) {
+    clear_body();
+    set_has_read_index_req();
+    _impl_.body_.read_index_req_ = reinterpret_cast<::google::protobuf::Message*>(
+        ::google::protobuf::Message::DefaultConstruct<::zest::ReadIndexRequest>(GetArena()));
+  }
+  return reinterpret_cast<::zest::ReadIndexRequest*>(_impl_.body_.read_index_req_);
+}
+inline ::zest::ReadIndexRequest* PROTOBUF_NONNULL Envelope::mutable_read_index_req()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  ::zest::ReadIndexRequest* _msg = _internal_mutable_read_index_req();
+  // @@protoc_insertion_point(field_mutable:zest.Envelope.read_index_req)
+  return _msg;
+}
+
+// .zest.ReadIndexResponse read_index_resp = 16;
+inline bool Envelope::has_read_index_resp() const {
+  return body_case() == kReadIndexResp;
+}
+inline bool Envelope::_internal_has_read_index_resp() const {
+  return body_case() == kReadIndexResp;
+}
+inline void Envelope::set_has_read_index_resp() {
+  _impl_._oneof_case_[0] = kReadIndexResp;
+}
+inline void Envelope::clear_read_index_resp() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (body_case() == kReadIndexResp) {
+    if (GetArena() == nullptr) {
+      delete _impl_.body_.read_index_resp_;
+    } else if (::google::protobuf::internal::DebugHardenClearOneofMessageOnArena()) {
+      ::google::protobuf::internal::MaybePoisonAfterClear(_impl_.body_.read_index_resp_);
+    }
+    clear_has_body();
+  }
+}
+inline ::zest::ReadIndexResponse* PROTOBUF_NULLABLE Envelope::release_read_index_resp() {
+  // @@protoc_insertion_point(field_release:zest.Envelope.read_index_resp)
+  if (body_case() == kReadIndexResp) {
+    clear_has_body();
+    auto* temp = reinterpret_cast<::zest::ReadIndexResponse*>(_impl_.body_.read_index_resp_);
+    if (GetArena() != nullptr) {
+      temp = ::google::protobuf::internal::DuplicateIfNonNull(temp);
+    }
+    _impl_.body_.read_index_resp_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline const ::zest::ReadIndexResponse& Envelope::_internal_read_index_resp() const {
+  return body_case() == kReadIndexResp ? static_cast<const ::zest::ReadIndexResponse&>(*reinterpret_cast<::zest::ReadIndexResponse*>(_impl_.body_.read_index_resp_))
+                     : reinterpret_cast<const ::zest::ReadIndexResponse&>(::zest::_ReadIndexResponse_default_instance_);
+}
+inline const ::zest::ReadIndexResponse& Envelope::read_index_resp() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:zest.Envelope.read_index_resp)
+  return _internal_read_index_resp();
+}
+inline ::zest::ReadIndexResponse* PROTOBUF_NULLABLE Envelope::unsafe_arena_release_read_index_resp() {
+  // @@protoc_insertion_point(field_unsafe_arena_release:zest.Envelope.read_index_resp)
+  if (body_case() == kReadIndexResp) {
+    clear_has_body();
+    auto* temp = reinterpret_cast<::zest::ReadIndexResponse*>(_impl_.body_.read_index_resp_);
+    _impl_.body_.read_index_resp_ = nullptr;
+    return temp;
+  } else {
+    return nullptr;
+  }
+}
+inline void Envelope::unsafe_arena_set_allocated_read_index_resp(
+    ::zest::ReadIndexResponse* PROTOBUF_NULLABLE value) {
+  // We rely on the oneof clear method to free the earlier contents
+  // of this oneof. We can directly use the pointer we're given to
+  // set the new value.
+  clear_body();
+  if (value) {
+    set_has_read_index_resp();
+    _impl_.body_.read_index_resp_ = reinterpret_cast<::google::protobuf::Message*>(value);
+  }
+  // @@protoc_insertion_point(field_unsafe_arena_set_allocated:zest.Envelope.read_index_resp)
+}
+inline ::zest::ReadIndexResponse* PROTOBUF_NONNULL Envelope::_internal_mutable_read_index_resp() {
+  if (body_case() != kReadIndexResp) {
+    clear_body();
+    set_has_read_index_resp();
+    _impl_.body_.read_index_resp_ = reinterpret_cast<::google::protobuf::Message*>(
+        ::google::protobuf::Message::DefaultConstruct<::zest::ReadIndexResponse>(GetArena()));
+  }
+  return reinterpret_cast<::zest::ReadIndexResponse*>(_impl_.body_.read_index_resp_);
+}
+inline ::zest::ReadIndexResponse* PROTOBUF_NONNULL Envelope::mutable_read_index_resp()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  ::zest::ReadIndexResponse* _msg = _internal_mutable_read_index_resp();
+  // @@protoc_insertion_point(field_mutable:zest.Envelope.read_index_resp)
   return _msg;
 }
 
@@ -7367,6 +8023,244 @@ inline void ClientCommand::set_allocated_command(::std::string* PROTOBUF_NULLABL
     _impl_.command_.Set("", GetArena());
   }
   // @@protoc_insertion_point(field_set_allocated:zest.ClientCommand.command)
+}
+
+// -------------------------------------------------------------------
+
+// ReadIndexRequest
+
+// uint64 term = 1;
+inline void ReadIndexRequest::clear_term() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.term_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline ::uint64_t ReadIndexRequest::term() const {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexRequest.term)
+  return _internal_term();
+}
+inline void ReadIndexRequest::set_term(::uint64_t value) {
+  _internal_set_term(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_set:zest.ReadIndexRequest.term)
+}
+inline ::uint64_t ReadIndexRequest::_internal_term() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.term_;
+}
+inline void ReadIndexRequest::_internal_set_term(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.term_ = value;
+}
+
+// string requester_id = 2;
+inline void ReadIndexRequest::clear_requester_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.requester_id_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& ReadIndexRequest::requester_id() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexRequest.requester_id)
+  return _internal_requester_id();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void ReadIndexRequest::set_requester_id(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.requester_id_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:zest.ReadIndexRequest.requester_id)
+}
+inline ::std::string* PROTOBUF_NONNULL ReadIndexRequest::mutable_requester_id()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_requester_id();
+  // @@protoc_insertion_point(field_mutable:zest.ReadIndexRequest.requester_id)
+  return _s;
+}
+inline const ::std::string& ReadIndexRequest::_internal_requester_id() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.requester_id_.Get();
+}
+inline void ReadIndexRequest::_internal_set_requester_id(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.requester_id_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL ReadIndexRequest::_internal_mutable_requester_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.requester_id_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE ReadIndexRequest::release_requester_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:zest.ReadIndexRequest.requester_id)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.requester_id_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.requester_id_.Set("", GetArena());
+  }
+  return released;
+}
+inline void ReadIndexRequest::set_allocated_requester_id(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.requester_id_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.requester_id_.IsDefault()) {
+    _impl_.requester_id_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:zest.ReadIndexRequest.requester_id)
+}
+
+// -------------------------------------------------------------------
+
+// ReadIndexResponse
+
+// uint64 term = 1;
+inline void ReadIndexResponse::clear_term() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.term_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline ::uint64_t ReadIndexResponse::term() const {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexResponse.term)
+  return _internal_term();
+}
+inline void ReadIndexResponse::set_term(::uint64_t value) {
+  _internal_set_term(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_set:zest.ReadIndexResponse.term)
+}
+inline ::uint64_t ReadIndexResponse::_internal_term() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.term_;
+}
+inline void ReadIndexResponse::_internal_set_term(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.term_ = value;
+}
+
+// bool success = 2;
+inline void ReadIndexResponse::clear_success() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.success_ = false;
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000008U);
+}
+inline bool ReadIndexResponse::success() const {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexResponse.success)
+  return _internal_success();
+}
+inline void ReadIndexResponse::set_success(bool value) {
+  _internal_set_success(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  // @@protoc_insertion_point(field_set:zest.ReadIndexResponse.success)
+}
+inline bool ReadIndexResponse::_internal_success() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.success_;
+}
+inline void ReadIndexResponse::_internal_set_success(bool value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.success_ = value;
+}
+
+// uint64 read_index = 3;
+inline void ReadIndexResponse::clear_read_index() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.read_index_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000004U);
+}
+inline ::uint64_t ReadIndexResponse::read_index() const {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexResponse.read_index)
+  return _internal_read_index();
+}
+inline void ReadIndexResponse::set_read_index(::uint64_t value) {
+  _internal_set_read_index(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  // @@protoc_insertion_point(field_set:zest.ReadIndexResponse.read_index)
+}
+inline ::uint64_t ReadIndexResponse::_internal_read_index() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.read_index_;
+}
+inline void ReadIndexResponse::_internal_set_read_index(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.read_index_ = value;
+}
+
+// string leader_id = 4;
+inline void ReadIndexResponse::clear_leader_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.leader_id_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& ReadIndexResponse::leader_id() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:zest.ReadIndexResponse.leader_id)
+  return _internal_leader_id();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void ReadIndexResponse::set_leader_id(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.leader_id_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:zest.ReadIndexResponse.leader_id)
+}
+inline ::std::string* PROTOBUF_NONNULL ReadIndexResponse::mutable_leader_id()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_leader_id();
+  // @@protoc_insertion_point(field_mutable:zest.ReadIndexResponse.leader_id)
+  return _s;
+}
+inline const ::std::string& ReadIndexResponse::_internal_leader_id() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.leader_id_.Get();
+}
+inline void ReadIndexResponse::_internal_set_leader_id(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.leader_id_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL ReadIndexResponse::_internal_mutable_leader_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.leader_id_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE ReadIndexResponse::release_leader_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:zest.ReadIndexResponse.leader_id)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.leader_id_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.leader_id_.Set("", GetArena());
+  }
+  return released;
+}
+inline void ReadIndexResponse::set_allocated_leader_id(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.leader_id_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.leader_id_.IsDefault()) {
+    _impl_.leader_id_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:zest.ReadIndexResponse.leader_id)
 }
 
 // -------------------------------------------------------------------

@@ -21,6 +21,8 @@ message Envelope {
     ClientDelete   client_del   = 12;
     ClientResponse client_resp  = 13;
     ClientCommand  client_cmd   = 14;
+    ReadIndexRequest  read_index_req  = 15;
+    ReadIndexResponse read_index_resp = 16;
   }
 }
 
@@ -119,6 +121,18 @@ message ClientCommand {
   string client_id = 1;
   uint64 seq_num   = 2;
   string command   = 3;
+}
+
+message ReadIndexRequest {
+  uint64 term         = 1;
+  string requester_id = 2;
+}
+
+message ReadIndexResponse {
+  uint64 term       = 1;
+  bool   success    = 2;
+  uint64 read_index = 3;
+  string leader_id  = 4;
 }
 
 enum ClientError {
