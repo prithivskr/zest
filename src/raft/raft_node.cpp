@@ -938,23 +938,37 @@ void RaftNode::handle_connection(int client_fd) {
       response->set_ok(false);
       response->set_error(zest::CLIENT_ERROR_INTERNAL);
 
-      if (try_forward_client_request(inbound, *response)) {
-        // Forwarded to leader or converted into not-leader reply.
+      std::optional<std::string> command_line;
+      if (inbound.has_client_cmd()) {
+        command_line = inbound.client_cmd().command();
       } else {
-        std::optional<std::string> command_line;
-        if (inbound.has_client_cmd()) {
-          command_line = inbound.client_cmd().command();
+        command_line = build_command_line_from_legacy_request(inbound);
+      }
+
+      if (!command_line.has_value() || command_line->empty()) {
+        set_response_internal_error(*response, "failed to construct command line");
+      } else if (!command_parser_) {
+        set_response_internal_error(*response, "command parser unavailable");
+      } else {
+        bool should_forward = false;
+        auto parse_result = command_parser_->parse(*command_line);
+        if (std::holds_alternative<ParseError>(parse_result)) {
+          const auto &error = std::get<ParseError>(parse_result);
+          set_response_internal_error(
+              *response, std::string("parse error: ") + error.message);
         } else {
-          command_line = build_command_line_from_legacy_request(inbound);
+          const ParsedCommand parsed = std::get<ParsedCommand>(parse_result);
+          should_forward = parsed.mutating;
         }
 
-        if (!command_line.has_value() || command_line->empty()) {
-          set_response_internal_error(*response,
-                                      "failed to construct command line");
-        } else if (!process_client_command_local(*command_line, *response)) {
-          if (response->error_msg().empty()) {
-            set_response_internal_error(*response,
-                                        "failed to execute client command");
+        if (response->error_msg().empty()) {
+          if (should_forward && try_forward_client_request(inbound, *response)) {
+            // Writes are forwarded to leader when not the leader locally.
+          } else if (!process_client_command_local(*command_line, *response)) {
+            if (response->error_msg().empty()) {
+              set_response_internal_error(*response,
+                                          "failed to execute client command");
+            }
           }
         }
       }
@@ -2065,13 +2079,19 @@ bool RaftNode::process_client_command_local(const std::string &command_line,
   }
 
   std::uint64_t committed_snapshot = 0;
+  bool is_leader = false;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (role_ != Role::Leader) {
-      set_response_not_leader_locked(response);
-      return true;
+    is_leader = role_ == Role::Leader;
+    if (is_leader) {
+      committed_snapshot = commit_index_;
     }
-    committed_snapshot = commit_index_;
+  }
+
+  if (!is_leader) {
+    if (!request_read_index_from_leader(committed_snapshot, response)) {
+      return response.error() == zest::CLIENT_ERROR_NOT_LEADER;
+    }
   }
 
   if (!wait_for_apply(committed_snapshot, timeout)) {
@@ -2082,10 +2102,6 @@ bool RaftNode::process_client_command_local(const std::string &command_line,
   CommandResult command_result;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (role_ != Role::Leader) {
-      set_response_not_leader_locked(response);
-      return true;
-    }
     if (!execute_command_locked(command, command_result)) {
       set_response_internal_error(response, "failed to execute command");
       return false;
