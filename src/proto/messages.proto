@@ -83,6 +83,12 @@ message InstallSnapshotResponse {
   string follower_id = 4;
 }
 
+message SnapshotState {
+  uint64 last_included_index = 1;
+  uint64 last_included_term  = 2;
+  repeated string replay_commands = 3;
+}
+
 enum CommandType {
   COMMAND_UNKNOWN = 0;
   COMMAND_PUT     = 1;
