@@ -25,6 +25,8 @@
 #include <string_view>
 #include <vector>
 
+namespace {
+
 
 std::atomic<bool> g_should_stop{false};
 
@@ -860,6 +862,8 @@ std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
 
   return std::nullopt;
 }
+
+} // namespace
 
 int main(int argc, char **argv) {
   if (argc < 3) {
