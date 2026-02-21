@@ -2306,3 +2306,22 @@ Store::execute(const std::vector<Command> &commands) {
 
   return results;
 }
+
+std::vector<std::pair<Store::Key, Store::Value>> Store::export_entries() const {
+  std::vector<std::pair<Key, Value>> out;
+  out.reserve(values_.size());
+  for (const auto &entry : values_) {
+    out.emplace_back(entry.first, entry.second);
+  }
+  std::sort(out.begin(), out.end(),
+            [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
+  return out;
+}
+
+void Store::import_entries(std::vector<std::pair<Key, Value>> entries) {
+  values_.clear();
+  values_.reserve(entries.size());
+  for (auto &entry : entries) {
+    values_.emplace(std::move(entry.first), std::move(entry.second));
+  }
+}

@@ -32,6 +32,8 @@ public:
   std::optional<Value> execute(const Command &command);
   std::vector<std::optional<Value>>
   execute(const std::vector<Command> &commands);
+  std::vector<std::pair<Key, Value>> export_entries() const;
+  void import_entries(std::vector<std::pair<Key, Value>> entries);
 
 private:
   std::unordered_map<Key, Value, zest::TransparentStringHash,
