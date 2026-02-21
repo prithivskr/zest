@@ -22,6 +22,7 @@
 namespace zest {
 class ClientResponse;
 class Envelope;
+class SnapshotState;
 }
 
 struct RaftPeer {
@@ -109,6 +110,7 @@ private:
                             zest::Envelope &response);
 
   std::size_t quorum_size() const;
+  std::uint64_t first_log_index_locked() const;
   std::uint64_t last_log_index_locked() const;
   std::uint64_t last_log_term_locked() const;
   std::uint64_t log_term_at_locked(std::uint64_t index) const;
@@ -159,6 +161,13 @@ private:
   bool load_persistent_log_locked();
   bool persist_log_entries_locked(const std::vector<LogRecord> &entries);
   bool persist_current_log_locked();
+  bool load_persistent_snapshot_locked();
+  bool persist_snapshot_locked(const zest::SnapshotState &snapshot);
+  bool load_snapshot_file(zest::SnapshotState &snapshot) const;
+  bool apply_snapshot_state_locked(const zest::SnapshotState &snapshot,
+                                   std::string &error);
+  std::vector<std::string> build_snapshot_replay_commands_locked() const;
+  bool maybe_snapshot_locked();
   bool load_persistent_commit_locked();
   bool persist_commit_locked();
 
@@ -175,6 +184,7 @@ private:
   const std::string node_id_;
   const std::string state_file_path_;
   const std::string log_file_path_;
+  const std::string snapshot_file_path_;
   const std::string commit_file_path_;
   const int listen_port_;
   const std::vector<RaftPeer> peers_;
@@ -218,6 +228,8 @@ private:
   std::unordered_set<std::string> votes_received_;
 
   std::vector<LogRecord> log_entries_;
+  std::uint64_t snapshot_index_ = 0;
+  std::uint64_t snapshot_term_ = 0;
   std::uint64_t commit_index_ = 0;
   std::uint64_t last_applied_ = 0;
 

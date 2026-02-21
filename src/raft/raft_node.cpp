@@ -14,9 +14,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -27,11 +30,12 @@
 #include <memory>
 #include <sstream>
 #include <string_view>
-#include <ctime>
 
 enum class IoStatus { kOk, kClosed, kError };
 
 constexpr std::string_view kRaftLogMagic{"RLOG1\n"};
+constexpr std::string_view kRaftSnapshotMagic{"RSNAP1\n"};
+constexpr std::uint64_t kSnapshotMinNewEntries = 256;
 
 IoStatus read_exact(int fd, void *buffer, std::size_t length) {
   auto *bytes = static_cast<char *>(buffer);
@@ -210,6 +214,28 @@ std::string quote_string(std::string_view value) {
   return out.str();
 }
 
+std::string format_double_for_command(double value) {
+  if (std::isinf(value)) {
+    return value > 0 ? "inf" : "-inf";
+  }
+
+  std::ostringstream out;
+  out << std::setprecision(17) << value;
+  std::string text = out.str();
+  if (text.find('.') != std::string::npos) {
+    while (!text.empty() && text.back() == '0') {
+      text.pop_back();
+    }
+    if (!text.empty() && text.back() == '.') {
+      text.pop_back();
+    }
+  }
+  if (text == "-0") {
+    return "0";
+  }
+  return text;
+}
+
 std::optional<std::string> render_value(const StoreValue &value, bool quote) {
   if (const auto *str_obj = std::get_if<StringObject>(&value)) {
     const auto text = str_obj->to_string();
@@ -287,7 +313,8 @@ bool should_quote_scalar(CommandType type) {
          type == CommandType::HGet;
 }
 
-std::chrono::milliseconds client_request_timeout(const RaftTimingConfig &timing) {
+std::chrono::milliseconds
+client_request_timeout(const RaftTimingConfig &timing) {
   const int timeout_ms = std::max(
       {timing.rpc_timeout_ms * 6, timing.heartbeat_interval_ms * 6, 1000});
   return std::chrono::milliseconds(timeout_ms);
@@ -299,6 +326,8 @@ RaftNode::RaftNode(std::string node_id, int listen_port,
       state_file_path_("raft_state_" + sanitize_for_filename(node_id_) +
                        ".txt"),
       log_file_path_("raft_log_" + sanitize_for_filename(node_id_) + ".bin"),
+      snapshot_file_path_("raft_snapshot_" + sanitize_for_filename(node_id_) +
+                          ".bin"),
       commit_file_path_("raft_commit_" + sanitize_for_filename(node_id_) +
                         ".txt"),
       listen_port_(listen_port), peers_(std::move(peers)), timing_(timing),
@@ -383,6 +412,15 @@ bool RaftNode::start() {
       return false;
     }
 
+    if (!load_persistent_snapshot_locked()) {
+      log_line("Failed to load persistent raft snapshot from " +
+               snapshot_file_path_);
+      ::close(listen_fd);
+      listen_fd_ = -1;
+      running_.store(false);
+      return false;
+    }
+
     if (!load_persistent_log_locked()) {
       log_line("Failed to load persistent raft log from " + log_file_path_);
       ::close(listen_fd);
@@ -400,8 +438,11 @@ bool RaftNode::start() {
       return false;
     }
 
-    if (commit_index_ > log_entries_.size()) {
-      commit_index_ = static_cast<std::uint64_t>(log_entries_.size());
+    if (commit_index_ < snapshot_index_) {
+      commit_index_ = snapshot_index_;
+    }
+    if (commit_index_ > last_log_index_locked()) {
+      commit_index_ = last_log_index_locked();
     }
 
     if (!rebuild_state_machine_locked()) {
@@ -616,15 +657,24 @@ void RaftNode::apply_loop() {
       }
 
       apply_index = last_applied_ + 1;
-      if (apply_index == 0 || apply_index > log_entries_.size()) {
+      if (apply_index == 0 || apply_index <= snapshot_index_ ||
+          apply_index > last_log_index_locked()) {
+        last_applied_ = commit_index_;
+        state_cv_.notify_all();
+        continue;
+      }
+
+      const std::size_t offset =
+          static_cast<std::size_t>(apply_index - first_log_index_locked());
+      if (offset >= log_entries_.size()) {
         last_applied_ = commit_index_;
         state_cv_.notify_all();
         continue;
       }
 
       CommandResult command_result;
-      const bool applied = apply_command_locked(log_entries_[apply_index - 1].command,
-                                                command_result);
+      const bool applied =
+          apply_command_locked(log_entries_[offset].command, command_result);
       if (!applied) {
         std::ostringstream out;
         out << "Failed to apply command at index " << apply_index;
@@ -639,6 +689,9 @@ void RaftNode::apply_loop() {
 
       last_applied_ = apply_index;
       state_cv_.notify_all();
+      if (!maybe_snapshot_locked()) {
+        log_line("Failed to create/persist raft snapshot");
+      }
     }
   }
 }
@@ -946,7 +999,8 @@ void RaftNode::handle_connection(int client_fd) {
       }
 
       if (!command_line.has_value() || command_line->empty()) {
-        set_response_internal_error(*response, "failed to construct command line");
+        set_response_internal_error(*response,
+                                    "failed to construct command line");
       } else if (!command_parser_) {
         set_response_internal_error(*response, "command parser unavailable");
       } else {
@@ -954,15 +1008,16 @@ void RaftNode::handle_connection(int client_fd) {
         auto parse_result = command_parser_->parse(*command_line);
         if (std::holds_alternative<ParseError>(parse_result)) {
           const auto &error = std::get<ParseError>(parse_result);
-          set_response_internal_error(
-              *response, std::string("parse error: ") + error.message);
+          set_response_internal_error(*response, std::string("parse error: ") +
+                                                     error.message);
         } else {
           const ParsedCommand parsed = std::get<ParsedCommand>(parse_result);
           should_forward = parsed.mutating;
         }
 
         if (response->error_msg().empty()) {
-          if (should_forward && try_forward_client_request(inbound, *response)) {
+          if (should_forward &&
+              try_forward_client_request(inbound, *response)) {
             // Writes are forwarded to leader when not the leader locally.
           } else if (!process_client_command_local(*command_line, *response)) {
             if (response->error_msg().empty()) {
@@ -1596,22 +1651,38 @@ std::size_t RaftNode::quorum_size() const {
   return (peers_.size() + 1) / 2 + 1;
 }
 
+std::uint64_t RaftNode::first_log_index_locked() const {
+  return snapshot_index_ + 1;
+}
+
 std::uint64_t RaftNode::last_log_index_locked() const {
-  return static_cast<std::uint64_t>(log_entries_.size());
+  return snapshot_index_ + static_cast<std::uint64_t>(log_entries_.size());
 }
 
 std::uint64_t RaftNode::last_log_term_locked() const {
-  if (log_entries_.empty()) {
-    return 0;
+  if (!log_entries_.empty()) {
+    return log_entries_.back().term;
   }
-  return log_entries_.back().term;
+  return snapshot_term_;
 }
 
 std::uint64_t RaftNode::log_term_at_locked(std::uint64_t index) const {
-  if (index == 0 || index > log_entries_.size()) {
+  if (index == 0) {
     return 0;
   }
-  return log_entries_[index - 1].term;
+  if (index == snapshot_index_) {
+    return snapshot_term_;
+  }
+  if (index < first_log_index_locked() || index > last_log_index_locked()) {
+    return 0;
+  }
+
+  const std::size_t offset =
+      static_cast<std::size_t>(index - first_log_index_locked());
+  if (offset >= log_entries_.size()) {
+    return 0;
+  }
+  return log_entries_[offset].term;
 }
 
 bool RaftNode::is_candidate_log_up_to_date_locked(
@@ -1783,7 +1854,8 @@ bool RaftNode::execute_command_locked(const ParsedCommand &command,
   result.raw_value = exec_result;
 
   if (command.type == CommandType::Set || command.type == CommandType::Del ||
-      command.type == CommandType::Clear || command.type == CommandType::LTrim) {
+      command.type == CommandType::Clear ||
+      command.type == CommandType::LTrim) {
     result.ok = true;
     result.rendered_value = "OK";
     return true;
@@ -1826,8 +1898,8 @@ void RaftNode::set_response_not_leader_locked(
   fill_leader_hint_locked(response);
 }
 
-void RaftNode::set_response_internal_error(
-    zest::ClientResponse &response, std::string_view message) const {
+void RaftNode::set_response_internal_error(zest::ClientResponse &response,
+                                           std::string_view message) const {
   response.set_ok(false);
   response.set_error(zest::CLIENT_ERROR_INTERNAL);
   response.set_error_msg(std::string(message));
@@ -1843,9 +1915,9 @@ void RaftNode::set_response_timeout(zest::ClientResponse &response,
 void RaftNode::set_response_from_command_result(
     const CommandResult &result, zest::ClientResponse &response) const {
   if (!result.ok) {
-    set_response_internal_error(response,
-                                result.error_msg.empty() ? "command failed"
-                                                         : result.error_msg);
+    set_response_internal_error(response, result.error_msg.empty()
+                                              ? "command failed"
+                                              : result.error_msg);
     return;
   }
 
@@ -1976,7 +2048,8 @@ bool RaftNode::try_forward_client_request(const zest::Envelope &inbound,
   forwarded_request.set_to(leader_peer->id);
 
   zest::Envelope forwarded_response;
-  if (send_request_to_peer(*leader_peer, forwarded_request, forwarded_response) &&
+  if (send_request_to_peer(*leader_peer, forwarded_request,
+                           forwarded_response) &&
       forwarded_response.has_client_resp()) {
     response.CopyFrom(forwarded_response.client_resp());
     return true;
@@ -2010,7 +2083,8 @@ bool RaftNode::process_client_command_local(const std::string &command_line,
 
   const ParsedCommand command = std::get<ParsedCommand>(parse_result);
   if (command.type == CommandType::Replay) {
-    set_response_internal_error(response, "REPLAY is not supported in raft mode");
+    set_response_internal_error(response,
+                                "REPLAY is not supported in raft mode");
     return false;
   }
 
@@ -2141,13 +2215,29 @@ bool RaftNode::apply_command_locked(const std::string &command_bytes,
 bool RaftNode::rebuild_state_machine_locked() {
   store_.apply_clear();
   applied_results_.clear();
-  last_applied_ = 0;
+  last_applied_ = snapshot_index_;
 
-  const std::uint64_t target =
-      std::min(commit_index_, static_cast<std::uint64_t>(log_entries_.size()));
-  for (std::uint64_t index = 1; index <= target; ++index) {
+  if (snapshot_index_ > 0) {
+    zest::SnapshotState snapshot;
+    if (!load_snapshot_file(snapshot)) {
+      return false;
+    }
+    std::string snapshot_error;
+    if (!apply_snapshot_state_locked(snapshot, snapshot_error)) {
+      return false;
+    }
+    last_applied_ = snapshot_index_;
+  }
+
+  const std::uint64_t target = std::min(commit_index_, last_log_index_locked());
+  for (std::uint64_t index = snapshot_index_ + 1; index <= target; ++index) {
+    const std::size_t offset =
+        static_cast<std::size_t>(index - first_log_index_locked());
+    if (offset >= log_entries_.size()) {
+      return false;
+    }
     CommandResult result;
-    if (!apply_command_locked(log_entries_[index - 1].command, result)) {
+    if (!apply_command_locked(log_entries_[offset].command, result)) {
       return false;
     }
     applied_results_[index] = std::move(result);
@@ -2239,6 +2329,232 @@ bool RaftNode::update_persistent_state_locked(
   return true;
 }
 
+bool RaftNode::load_snapshot_file(zest::SnapshotState &snapshot) const {
+  std::ifstream in(snapshot_file_path_, std::ios::binary);
+  if (!in.is_open()) {
+    return false;
+  }
+
+  std::string data((std::istreambuf_iterator<char>(in)),
+                   std::istreambuf_iterator<char>());
+  if (data.size() < kRaftSnapshotMagic.size() ||
+      data.compare(0, kRaftSnapshotMagic.size(), kRaftSnapshotMagic) != 0) {
+    return false;
+  }
+
+  const std::string payload = data.substr(kRaftSnapshotMagic.size());
+  return snapshot.ParseFromString(payload);
+}
+
+bool RaftNode::load_persistent_snapshot_locked() {
+  if (!std::filesystem::exists(snapshot_file_path_)) {
+    snapshot_index_ = 0;
+    snapshot_term_ = 0;
+    return true;
+  }
+
+  zest::SnapshotState snapshot;
+  if (!load_snapshot_file(snapshot)) {
+    return false;
+  }
+
+  snapshot_index_ = snapshot.last_included_index();
+  snapshot_term_ = snapshot.last_included_term();
+  return true;
+}
+
+bool RaftNode::persist_snapshot_locked(const zest::SnapshotState &snapshot) {
+  std::string payload;
+  if (!snapshot.SerializeToString(&payload)) {
+    return false;
+  }
+
+  std::string contents;
+  contents.reserve(kRaftSnapshotMagic.size() + payload.size());
+  contents.append(kRaftSnapshotMagic.data(), kRaftSnapshotMagic.size());
+  contents.append(payload);
+  return write_file_atomically(snapshot_file_path_, contents);
+}
+
+bool RaftNode::apply_snapshot_state_locked(const zest::SnapshotState &snapshot,
+                                           std::string &error) {
+  if (!command_parser_) {
+    error = "command parser unavailable";
+    return false;
+  }
+
+  Store candidate_store;
+  for (const auto &line : snapshot.replay_commands()) {
+    auto parse_result = command_parser_->parse(line);
+    if (std::holds_alternative<ParseError>(parse_result)) {
+      error =
+          "snapshot parse error: " + std::get<ParseError>(parse_result).message;
+      return false;
+    }
+
+    const ParsedCommand command = std::get<ParsedCommand>(parse_result);
+    if (command.type == CommandType::Unknown ||
+        command.type == CommandType::Replay || !command.mutating) {
+      error = "snapshot contains non-mutating or unsupported command";
+      return false;
+    }
+    (void)candidate_store.execute(command);
+  }
+
+  store_.import_entries(candidate_store.export_entries());
+  snapshot_index_ = snapshot.last_included_index();
+  snapshot_term_ = snapshot.last_included_term();
+  return true;
+}
+
+std::vector<std::string>
+RaftNode::build_snapshot_replay_commands_locked() const {
+  std::vector<std::string> commands;
+  const auto entries = store_.export_entries();
+  commands.reserve(entries.size());
+
+  for (const auto &entry : entries) {
+    const std::string key = entry.first;
+    if (const auto *str_obj = std::get_if<StringObject>(&entry.second)) {
+      commands.push_back("SET " + key + " " +
+                         quote_token_for_command(str_obj->to_string()));
+      continue;
+    }
+
+    if (const auto *list_obj = std::get_if<ListObject>(&entry.second)) {
+      if (list_obj->values.empty()) {
+        continue;
+      }
+      std::ostringstream out;
+      out << "RPUSH " << key;
+      for (const auto &item : list_obj->values) {
+        out << " " << quote_token_for_command(item.to_string());
+      }
+      commands.push_back(out.str());
+      continue;
+    }
+
+    if (const auto *zset_obj = std::get_if<SortedSetObject>(&entry.second)) {
+      const auto items = zset_obj->values.range_by_rank(0, -1);
+      if (items.empty()) {
+        continue;
+      }
+      std::ostringstream out;
+      out << "ZADD " << key;
+      for (const auto &item : items) {
+        out << " " << format_double_for_command(item.score) << " "
+            << quote_token_for_command(item.item);
+      }
+      commands.push_back(out.str());
+      continue;
+    }
+
+    if (const auto *set_obj = std::get_if<SetObject>(&entry.second)) {
+      if (set_obj->values.empty()) {
+        continue;
+      }
+      std::vector<std::string> members(set_obj->values.begin(),
+                                       set_obj->values.end());
+      std::sort(members.begin(), members.end());
+      std::ostringstream out;
+      out << "SADD " << key;
+      for (const auto &member : members) {
+        out << " " << quote_token_for_command(member);
+      }
+      commands.push_back(out.str());
+      continue;
+    }
+
+    if (const auto *hash_obj = std::get_if<HashObject>(&entry.second)) {
+      if (hash_obj->values.empty()) {
+        continue;
+      }
+      std::vector<std::string> fields;
+      fields.reserve(hash_obj->values.size());
+      for (const auto &kv : hash_obj->values) {
+        fields.push_back(kv.first);
+      }
+      std::sort(fields.begin(), fields.end());
+      std::ostringstream out;
+      out << "HSET " << key;
+      for (const auto &field : fields) {
+        out << " " << quote_token_for_command(field) << " "
+            << quote_token_for_command(hash_obj->values.at(field).to_string());
+      }
+      commands.push_back(out.str());
+      continue;
+    }
+  }
+
+  return commands;
+}
+
+bool RaftNode::maybe_snapshot_locked() {
+  if (commit_index_ <= snapshot_index_ || last_applied_ < commit_index_) {
+    return true;
+  }
+
+  const std::uint64_t newly_committed = commit_index_ - snapshot_index_;
+  if (newly_committed < kSnapshotMinNewEntries) {
+    return true;
+  }
+
+  const std::uint64_t new_snapshot_index = commit_index_;
+  const std::uint64_t new_snapshot_term =
+      log_term_at_locked(new_snapshot_index);
+  if (new_snapshot_index == 0 || new_snapshot_term == 0) {
+    return true;
+  }
+
+  zest::SnapshotState snapshot;
+  snapshot.set_last_included_index(new_snapshot_index);
+  snapshot.set_last_included_term(new_snapshot_term);
+  for (const auto &line : build_snapshot_replay_commands_locked()) {
+    snapshot.add_replay_commands(line);
+  }
+
+  if (!persist_snapshot_locked(snapshot)) {
+    return false;
+  }
+
+  const std::uint64_t compact_count = new_snapshot_index - snapshot_index_;
+  if (compact_count >= static_cast<std::uint64_t>(log_entries_.size())) {
+    log_entries_.clear();
+  } else {
+    log_entries_.erase(log_entries_.begin(),
+                       log_entries_.begin() +
+                           static_cast<std::ptrdiff_t>(compact_count));
+  }
+
+  snapshot_index_ = new_snapshot_index;
+  snapshot_term_ = new_snapshot_term;
+  if (commit_index_ < snapshot_index_) {
+    commit_index_ = snapshot_index_;
+  }
+  if (last_applied_ < snapshot_index_) {
+    last_applied_ = snapshot_index_;
+  }
+
+  if (!persist_current_log_locked() || !persist_commit_locked()) {
+    return false;
+  }
+
+  for (auto it = applied_results_.begin(); it != applied_results_.end();) {
+    if (it->first <= snapshot_index_) {
+      it = applied_results_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  std::ostringstream out;
+  out << "Created snapshot at index=" << snapshot_index_
+      << " term=" << snapshot_term_
+      << " remaining_log_entries=" << log_entries_.size();
+  log_line(out.str());
+  return true;
+}
+
 bool RaftNode::load_persistent_log_locked() {
   std::ifstream in(log_file_path_, std::ios::binary);
   if (!in.is_open()) {
@@ -2287,6 +2603,17 @@ bool RaftNode::load_persistent_log_locked() {
     LogRecord record;
     record.term = entry.term();
     record.command = entry.command();
+    const std::uint64_t expected_index =
+        first_log_index_locked() + static_cast<std::uint64_t>(loaded.size());
+    if (entry.index() != 0) {
+      if (entry.index() < expected_index) {
+        offset += payload_size;
+        continue;
+      }
+      if (entry.index() > expected_index) {
+        return false;
+      }
+    }
     loaded.push_back(std::move(record));
 
     offset += payload_size;
@@ -2304,7 +2631,7 @@ bool RaftNode::persist_log_entries_locked(
 
   for (std::size_t i = 0; i < entries.size(); ++i) {
     zest::LogEntry entry;
-    entry.set_index(static_cast<std::uint64_t>(i + 1));
+    entry.set_index(first_log_index_locked() + static_cast<std::uint64_t>(i));
     entry.set_term(entries[i].term);
     entry.set_command(entries[i].command);
 
@@ -2403,11 +2730,10 @@ void RaftNode::log_line(const std::string &line) {
 #endif
 
   std::ostringstream ts;
-  ts << std::put_time(&local_tm, "%Y-%m-%d %H:%M:%S") << '.'
-     << std::setw(3) << std::setfill('0') << millis.count();
+  ts << std::put_time(&local_tm, "%Y-%m-%d %H:%M:%S") << '.' << std::setw(3)
+     << std::setfill('0') << millis.count();
 
-  const std::string formatted =
-      "[" + ts.str() + "] [" + node_id_ + "] " + line;
+  const std::string formatted = "[" + ts.str() + "] [" + node_id_ + "] " + line;
   if (log_sink_) {
     log_sink_(formatted);
     return;
