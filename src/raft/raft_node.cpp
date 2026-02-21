@@ -889,6 +889,48 @@ void RaftNode::handle_connection(int client_fd) {
             << " transitioned_to_follower=true";
         log_line(out.str());
       }
+    } else if (inbound.has_read_index_req()) {
+      should_reply = true;
+      auto *response = outbound.mutable_read_index_resp();
+
+      const auto &request = inbound.read_index_req();
+      bool persist_failed = false;
+      bool success = false;
+      std::uint64_t term_snapshot = 0;
+      std::uint64_t read_index = 0;
+      std::string leader_snapshot;
+
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (request.term() > current_term_) {
+          if (update_persistent_state_locked(request.term(), std::nullopt)) {
+            become_follower_locked(request.term());
+          } else {
+            persist_failed = true;
+          }
+        }
+
+        term_snapshot = current_term_;
+        if (!persist_failed && role_ == Role::Leader &&
+            request.term() == current_term_) {
+          success = true;
+          read_index = commit_index_;
+          leader_snapshot = node_id_;
+        } else {
+          leader_snapshot = leader_id_;
+        }
+      }
+
+      if (persist_failed) {
+        log_line("Failed to persist higher term while handling ReadIndex");
+      }
+
+      response->set_term(term_snapshot);
+      response->set_success(success);
+      response->set_read_index(read_index);
+      if (!leader_snapshot.empty()) {
+        response->set_leader_id(leader_snapshot);
+      }
     } else if (inbound.has_client_cmd() || inbound.has_client_put() ||
                inbound.has_client_del() || inbound.has_client_get()) {
       should_reply = true;
@@ -1815,6 +1857,76 @@ std::optional<std::string> RaftNode::build_command_line_from_legacy_request(
     return "GET " + request.key();
   }
   return std::nullopt;
+}
+
+bool RaftNode::request_read_index_from_leader(std::uint64_t &leader_commit,
+                                              zest::ClientResponse &response) {
+  std::optional<RaftPeer> leader_peer;
+  std::uint64_t term_snapshot = 0;
+
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (role_ == Role::Leader) {
+      leader_commit = commit_index_;
+      return true;
+    }
+
+    term_snapshot = current_term_;
+    if (leader_id_.empty() || leader_id_ == node_id_) {
+      set_response_not_leader_locked(response);
+      return false;
+    }
+
+    for (const auto &peer : peers_) {
+      if (peer.id == leader_id_) {
+        leader_peer = peer;
+        break;
+      }
+    }
+    if (!leader_peer.has_value()) {
+      set_response_not_leader_locked(response);
+      return false;
+    }
+  }
+
+  zest::Envelope request;
+  request.set_request_id(next_request_id_.fetch_add(1));
+  request.set_from(node_id_);
+  request.set_to(leader_peer->id);
+  auto *body = request.mutable_read_index_req();
+  body->set_term(term_snapshot);
+  body->set_requester_id(node_id_);
+
+  zest::Envelope rpc_response;
+  if (!send_request_to_peer(*leader_peer, request, rpc_response) ||
+      !rpc_response.has_read_index_resp()) {
+    set_response_timeout(response, "failed to obtain read index from leader");
+    return false;
+  }
+
+  const auto &read_index = rpc_response.read_index_resp();
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (read_index.term() > current_term_) {
+      if (!update_persistent_state_locked(read_index.term(), std::nullopt)) {
+        set_response_internal_error(
+            response, "failed to persist higher term from read index response");
+        return false;
+      }
+      become_follower_locked(read_index.term());
+    }
+
+    if (!read_index.success()) {
+      if (!read_index.leader_id().empty()) {
+        leader_id_ = read_index.leader_id();
+      }
+      set_response_not_leader_locked(response);
+      return false;
+    }
+  }
+
+  leader_commit = read_index.read_index();
+  return true;
 }
 
 bool RaftNode::try_forward_client_request(const zest::Envelope &inbound,

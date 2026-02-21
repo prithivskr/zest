@@ -131,6 +131,8 @@ private:
                               CommandResult &result);
   bool process_client_command_local(const std::string &command_line,
                                     zest::ClientResponse &response);
+  bool request_read_index_from_leader(std::uint64_t &leader_commit,
+                                      zest::ClientResponse &response);
   bool try_forward_client_request(const zest::Envelope &inbound,
                                   zest::ClientResponse &response);
   void set_response_not_leader_locked(zest::ClientResponse &response) const;
