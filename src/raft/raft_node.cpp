@@ -848,12 +848,16 @@ void RaftNode::handle_connection(int client_fd) {
             if (prev_index > last_log_index_locked()) {
               success = false;
               conflict_index = last_log_index_locked() + 1;
+            } else if (prev_index < snapshot_index_) {
+              success = false;
+              conflict_term = snapshot_term_;
+              conflict_index = snapshot_index_ + 1;
             } else if (prev_index > 0 &&
                        log_term_at_locked(prev_index) != prev_term) {
               success = false;
               conflict_term = log_term_at_locked(prev_index);
               std::uint64_t first_index = prev_index;
-              while (first_index > 1 &&
+              while (first_index > first_log_index_locked() &&
                      log_term_at_locked(first_index - 1) == conflict_term) {
                 --first_index;
               }
@@ -865,16 +869,29 @@ void RaftNode::handle_connection(int client_fd) {
 
               for (int i = 0; i < request.entries_size(); ++i) {
                 const auto &incoming = request.entries(i);
-                if (insert_index <= candidate_log.size()) {
-                  const auto &local_entry = candidate_log[insert_index - 1];
+                if (insert_index <= snapshot_index_) {
+                  ++insert_index;
+                  continue;
+                }
+
+                const std::uint64_t candidate_last_index =
+                    snapshot_index_ +
+                    static_cast<std::uint64_t>(candidate_log.size());
+
+                if (insert_index <= candidate_last_index) {
+                  const std::size_t offset = static_cast<std::size_t>(
+                      insert_index - snapshot_index_ - 1);
+                  const auto &local_entry = candidate_log[offset];
                   if (local_entry.term != incoming.term() ||
                       local_entry.command != incoming.command()) {
-                    candidate_log.resize(insert_index - 1);
+                    candidate_log.resize(offset);
                     changed = true;
                   }
                 }
 
-                if (insert_index > candidate_log.size()) {
+                if (insert_index >
+                    snapshot_index_ +
+                        static_cast<std::uint64_t>(candidate_log.size())) {
                   LogRecord next;
                   next.term = incoming.term();
                   next.command = incoming.command();
@@ -901,6 +918,7 @@ void RaftNode::handle_connection(int client_fd) {
                 if (request.entries_size() == 0) {
                   match_index = request.prev_log_index();
                 }
+                match_index = std::max(match_index, snapshot_index_);
 
                 const std::uint64_t last_index = last_log_index_locked();
                 const std::uint64_t new_commit =
@@ -942,6 +960,112 @@ void RaftNode::handle_connection(int client_fd) {
             << " transitioned_to_follower=true";
         log_line(out.str());
       }
+    } else if (inbound.has_install_snapshot()) {
+      should_reply = true;
+      auto *response = outbound.mutable_install_snapshot_resp();
+
+      const auto &request = inbound.install_snapshot();
+      bool persist_failed = false;
+      bool success = false;
+      std::uint64_t term_snapshot = 0;
+      std::string apply_error;
+
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (request.term() > current_term_) {
+          if (update_persistent_state_locked(request.term(), std::nullopt)) {
+            become_follower_locked(request.term());
+          } else {
+            persist_failed = true;
+          }
+        }
+
+        if (!persist_failed) {
+          if (request.term() < current_term_) {
+            success = false;
+          } else {
+            if (role_ != Role::Follower) {
+              role_ = Role::Follower;
+              votes_received_.clear();
+              next_index_by_peer_.clear();
+              match_index_by_peer_.clear();
+            }
+
+            leader_id_ = request.leader_id().empty() ? inbound.from()
+                                                     : request.leader_id();
+            reset_election_deadline_locked();
+
+            if (request.offset() != 0 || !request.done()) {
+              success = false;
+            } else {
+              zest::SnapshotState snapshot;
+              if (!snapshot.ParseFromString(request.data())) {
+                success = false;
+              } else if (snapshot.last_included_index() !=
+                             request.last_included_index() ||
+                         snapshot.last_included_term() !=
+                             request.last_included_term()) {
+                success = false;
+              } else {
+                const std::uint64_t previous_snapshot_index = snapshot_index_;
+                success = apply_snapshot_state_locked(snapshot, apply_error);
+                if (!success) {
+                  persist_failed = true;
+                } else {
+                  const std::uint64_t compact_count =
+                      (snapshot_index_ > previous_snapshot_index)
+                          ? (snapshot_index_ - previous_snapshot_index)
+                          : 0;
+                  if (compact_count >=
+                      static_cast<std::uint64_t>(log_entries_.size())) {
+                    log_entries_.clear();
+                  } else if (compact_count > 0) {
+                    log_entries_.erase(
+                        log_entries_.begin(),
+                        log_entries_.begin() +
+                            static_cast<std::ptrdiff_t>(compact_count));
+                  }
+
+                  if (commit_index_ < snapshot_index_) {
+                    commit_index_ = snapshot_index_;
+                  }
+                  if (last_applied_ < snapshot_index_) {
+                    last_applied_ = snapshot_index_;
+                  }
+                  for (auto it = applied_results_.begin();
+                       it != applied_results_.end();) {
+                    if (it->first <= snapshot_index_) {
+                      it = applied_results_.erase(it);
+                    } else {
+                      ++it;
+                    }
+                  }
+
+                  if (!persist_snapshot_locked(snapshot) ||
+                      !persist_current_log_locked() ||
+                      !persist_commit_locked()) {
+                    success = false;
+                    persist_failed = true;
+                  }
+                  state_cv_.notify_all();
+                }
+              }
+            }
+          }
+        }
+
+        term_snapshot = current_term_;
+      }
+
+      if (persist_failed) {
+        log_line("Failed to apply install snapshot: " + apply_error);
+      }
+
+      response->set_term(term_snapshot);
+      response->set_offset(request.offset() +
+                           static_cast<std::uint64_t>(request.data().size()));
+      response->set_success(success);
+      response->set_follower_id(node_id_);
     } else if (inbound.has_read_index_req()) {
       should_reply = true;
       auto *response = outbound.mutable_read_index_resp();
@@ -1486,6 +1610,7 @@ RaftNode::send_append_entries_to_peer(const RaftPeer &peer,
   request.set_request_id(next_request_id_.fetch_add(1));
   request.set_from(node_id_);
   request.set_to(peer.id);
+  bool is_snapshot_rpc = false;
 
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
@@ -1511,25 +1636,67 @@ RaftNode::send_append_entries_to_peer(const RaftPeer &peer,
       next_it->second = next_index;
     }
 
-    auto *body = request.mutable_append_entries();
-    body->set_term(term);
-    body->set_leader_id(node_id_);
-    body->set_prev_log_index(next_index - 1);
-    body->set_prev_log_term(next_index > 1 ? log_term_at_locked(next_index - 1)
-                                           : 0);
-    body->set_leader_commit(commit_index_);
+    if (next_index <= snapshot_index_) {
+      zest::SnapshotState snapshot_state;
+      if (!load_snapshot_file(snapshot_state)) {
+        return reply;
+      }
 
-    for (std::uint64_t index = next_index; index <= last_index; ++index) {
-      const auto &record = log_entries_[index - 1];
-      auto *entry = body->add_entries();
-      entry->set_index(index);
-      entry->set_term(record.term);
-      entry->set_command(record.command);
+      std::string payload;
+      if (!snapshot_state.SerializeToString(&payload)) {
+        return reply;
+      }
+
+      auto *body = request.mutable_install_snapshot();
+      body->set_term(term);
+      body->set_leader_id(node_id_);
+      body->set_last_included_index(snapshot_index_);
+      body->set_last_included_term(snapshot_term_);
+      body->set_offset(0);
+      body->set_data(payload);
+      body->set_done(true);
+      is_snapshot_rpc = true;
+    } else {
+      auto *body = request.mutable_append_entries();
+      body->set_term(term);
+      body->set_leader_id(node_id_);
+      body->set_prev_log_index(next_index - 1);
+      body->set_prev_log_term(
+          next_index > 1 ? log_term_at_locked(next_index - 1) : 0);
+      body->set_leader_commit(commit_index_);
+
+      for (std::uint64_t index = next_index; index <= last_index; ++index) {
+        const std::size_t offset =
+            static_cast<std::size_t>(index - first_log_index_locked());
+        if (offset >= log_entries_.size()) {
+          break;
+        }
+        const auto &record = log_entries_[offset];
+        auto *entry = body->add_entries();
+        entry->set_index(index);
+        entry->set_term(record.term);
+        entry->set_command(record.command);
+      }
     }
   }
 
   zest::Envelope response;
   if (!send_request_to_peer(peer, request, response)) {
+    return reply;
+  }
+
+  if (is_snapshot_rpc) {
+    if (!response.has_install_snapshot_resp()) {
+      return reply;
+    }
+    const auto &rpc_reply = response.install_snapshot_resp();
+    reply.got_response = true;
+    reply.success = rpc_reply.success();
+    reply.term = rpc_reply.term();
+    if (reply.success) {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      reply.match_index = snapshot_index_;
+    }
     return reply;
   }
 
