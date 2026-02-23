@@ -2000,6 +2000,143 @@ bool RaftNode::wait_for_apply(std::uint64_t index,
   return last_applied_ >= index;
 }
 
+bool RaftNode::confirm_leadership_with_majority(std::uint64_t term) {
+  std::lock_guard<std::mutex> replication_lock(replication_mutex_);
+
+  std::vector<RaftPeer> peers_snapshot;
+  std::size_t majority = 1;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
+      return false;
+    }
+    peers_snapshot = peers_;
+    majority = quorum_size();
+  }
+
+  if (majority <= 1) {
+    return true;
+  }
+
+  struct AppendCollector {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::queue<AppendReply> replies;
+    std::size_t completed = 0;
+    bool closed = false;
+  };
+
+  auto collector = std::make_shared<AppendCollector>();
+  const std::size_t total_requests = peers_snapshot.size();
+  for (const auto &peer : peers_snapshot) {
+    schedule_outbound_task([this, peer, term, collector]() {
+      AppendReply reply = send_append_entries_to_peer(peer, term);
+      {
+        std::lock_guard<std::mutex> lock(collector->mutex);
+        ++collector->completed;
+        if (!collector->closed) {
+          collector->replies.push(std::move(reply));
+        }
+      }
+      collector->cv.notify_one();
+    });
+  }
+
+  auto close_collector = [&collector]() {
+    std::lock_guard<std::mutex> lock(collector->mutex);
+    collector->closed = true;
+  };
+
+  std::size_t confirmations = 1;
+  const auto deadline =
+      std::chrono::steady_clock::now() + client_request_timeout(timing_);
+
+  while (running_.load()) {
+    if (confirmations >= majority) {
+      close_collector();
+      return true;
+    }
+
+    AppendReply reply;
+    bool has_reply = false;
+    std::size_t completed = 0;
+    {
+      std::unique_lock<std::mutex> lock(collector->mutex);
+      collector->cv.wait_until(lock, deadline, [this, &collector, total_requests] {
+        return !running_.load() || !collector->replies.empty() ||
+               collector->completed >= total_requests;
+      });
+
+      if (!running_.load()) {
+        close_collector();
+        return false;
+      }
+
+      if (!collector->replies.empty()) {
+        reply = std::move(collector->replies.front());
+        collector->replies.pop();
+        has_reply = true;
+      }
+      completed = collector->completed;
+    }
+
+    if (!has_reply) {
+      if (std::chrono::steady_clock::now() >= deadline ||
+          completed >= total_requests) {
+        break;
+      }
+      continue;
+    }
+
+    if (!reply.got_response) {
+      continue;
+    }
+
+    bool still_leader = true;
+    bool stepped_down = false;
+    bool persist_failed = false;
+    std::uint64_t new_term = 0;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex_);
+      if (!running_.load() || role_ != Role::Leader || current_term_ != term) {
+        still_leader = false;
+      } else if (reply.term > current_term_) {
+        if (update_persistent_state_locked(reply.term, std::nullopt)) {
+          become_follower_locked(reply.term);
+          stepped_down = true;
+          new_term = current_term_;
+        } else {
+          persist_failed = true;
+        }
+      } else if (reply.term == current_term_) {
+        ++confirmations;
+      }
+    }
+
+    if (!still_leader) {
+      close_collector();
+      return false;
+    }
+
+    if (stepped_down) {
+      log_line(
+          "Stepped down to follower after ReadIndex confirmation term update " +
+          std::to_string(new_term));
+      close_collector();
+      return false;
+    }
+
+    if (persist_failed) {
+      log_line("Failed to persist higher term during ReadIndex confirmation");
+      close_collector();
+      return false;
+    }
+  }
+
+  close_collector();
+  return confirmations >= majority;
+}
+
 bool RaftNode::execute_command_locked(const ParsedCommand &command,
                                       CommandResult &result) {
   result = CommandResult{};

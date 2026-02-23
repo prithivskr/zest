@@ -126,6 +126,7 @@ private:
   bool wait_for_commit_or_step_down(std::uint64_t term, std::uint64_t index,
                                     std::chrono::milliseconds timeout);
   bool wait_for_apply(std::uint64_t index, std::chrono::milliseconds timeout);
+  bool confirm_leadership_with_majority(std::uint64_t term);
 
   bool apply_command_locked(const std::string &command_bytes,
                             CommandResult &result);
