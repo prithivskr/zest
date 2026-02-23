@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cctype>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +30,8 @@ namespace {
 
 
 std::atomic<bool> g_should_stop{false};
+constexpr int kEscapeReadTimeoutMs = 25;
+constexpr std::size_t kMaxCommandHistory = 500;
 
 constexpr const char *kAnsiReset = "\x1b[0m";
 constexpr const char *kAnsiLogMeta = "\x1b[38;5;111m";
@@ -227,6 +230,60 @@ parse_peer_list(const std::string &raw_peers, const std::string &self_id) {
   return peers;
 }
 
+bool read_byte_with_timeout(int fd, int timeout_ms, char &out) {
+  for (;;) {
+    pollfd pfd{};
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+
+    const int poll_rc = ::poll(&pfd, 1, timeout_ms);
+    if (poll_rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    if (poll_rc == 0 || (pfd.revents & POLLIN) == 0) {
+      return false;
+    }
+
+    const ssize_t nread = ::read(fd, &out, 1);
+    if (nread == 1) {
+      return true;
+    }
+    if (nread < 0 && errno == EINTR) {
+      continue;
+    }
+    return false;
+  }
+}
+
+std::string read_escape_sequence(int fd) {
+  std::string sequence;
+  char ch = '\0';
+  if (!read_byte_with_timeout(fd, kEscapeReadTimeoutMs, ch)) {
+    return sequence;
+  }
+  sequence.push_back(ch);
+
+  if (ch != '[' && ch != 'O') {
+    return sequence;
+  }
+
+  for (int i = 0; i < 8; ++i) {
+    if (!read_byte_with_timeout(fd, kEscapeReadTimeoutMs, ch)) {
+      break;
+    }
+    sequence.push_back(ch);
+    const unsigned char uc = static_cast<unsigned char>(ch);
+    if (std::isalpha(uc) || ch == '~') {
+      break;
+    }
+  }
+
+  return sequence;
+}
+
 std::string format_client_response(const zest::ClientResponse &response) {
   if (response.ok()) {
     return response.value();
@@ -328,9 +385,15 @@ public:
     render_locked();
   }
 
-  void set_input(const std::string &line) {
+  void set_input(const std::string &line,
+                 std::size_t cursor_pos = std::string::npos) {
     std::lock_guard<std::mutex> lock(mutex_);
     input_line_ = sanitize(line);
+    if (cursor_pos == std::string::npos) {
+      input_cursor_pos_ = input_line_.size();
+    } else {
+      input_cursor_pos_ = std::min(cursor_pos, input_line_.size());
+    }
     render_locked();
   }
 
@@ -608,16 +671,6 @@ private:
     }
   }
 
-  static std::string tail_fit(const std::string &text, int width) {
-    if (width <= 0) {
-      return "";
-    }
-    if (static_cast<int>(text.size()) <= width) {
-      return text;
-    }
-    return text.substr(text.size() - static_cast<std::size_t>(width));
-  }
-
   static void append_styled_char(std::string &out, CellStyle &active_style,
                                  CellStyle next_style, char ch) {
     if (active_style != next_style) {
@@ -694,7 +747,23 @@ private:
 
     const std::string prompt = prompt_prefix_ + "> ";
     const std::string full_input = prompt + input_line_;
-    const std::string visible_input = tail_fit(full_input, right_inner_w);
+    const int full_input_len = static_cast<int>(full_input.size());
+    const int cursor_in_full_input =
+        std::min(full_input_len,
+                 static_cast<int>(prompt.size() + input_cursor_pos_));
+
+    int visible_start = 0;
+    if (full_input_len > right_inner_w) {
+      visible_start =
+          std::clamp(cursor_in_full_input - std::max(1, right_inner_w - 1), 0,
+                     full_input_len - right_inner_w);
+    }
+
+    const int visible_len =
+        std::max(0, std::min(right_inner_w, full_input_len - visible_start));
+    const std::string visible_input = full_input.substr(
+        static_cast<std::size_t>(visible_start),
+        static_cast<std::size_t>(visible_len));
     const int input_row = top_y + rows - 2;
     write_text(canvas, right_x + 1, input_row, visible_input);
 
@@ -764,9 +833,9 @@ private:
       }
     }
 
-    const int cursor_col_zero =
-        right_x + 1 +
-        std::min(right_inner_w, static_cast<int>(visible_input.size()));
+    const int cursor_visible =
+        std::clamp(cursor_in_full_input - visible_start, 0, right_inner_w);
+    const int cursor_col_zero = right_x + 1 + cursor_visible;
     const int cursor_row_one = input_row + 1;
     const int cursor_col_one = cursor_col_zero + 1;
 
@@ -784,6 +853,7 @@ private:
   std::deque<std::string> left_history_;
   std::deque<std::string> right_history_;
   std::string input_line_;
+  std::size_t input_cursor_pos_ = 0;
   std::vector<std::string> previous_rows_;
   int previous_rows_count_ = 0;
   int previous_cols_ = 0;
@@ -791,8 +861,13 @@ private:
 
 std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
                                           bool raw_mode_enabled) {
+  static std::vector<std::string> command_history;
+  static std::optional<std::size_t> history_index;
+  static std::string history_stash;
+
   buffer.clear();
-  tui.set_input(buffer);
+  std::size_t cursor_pos = 0;
+  tui.set_input(buffer, cursor_pos);
 
   if (!raw_mode_enabled) {
     std::string line;
@@ -829,8 +904,19 @@ std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
 
     if (ch == '\r' || ch == '\n') {
       const std::string line = buffer;
+      if (!line.empty()) {
+        if (command_history.empty() || command_history.back() != line) {
+          command_history.push_back(line);
+          if (command_history.size() > kMaxCommandHistory) {
+            command_history.erase(command_history.begin());
+          }
+        }
+      }
+      history_index.reset();
+      history_stash.clear();
       buffer.clear();
-      tui.set_input(buffer);
+      cursor_pos = 0;
+      tui.set_input(buffer, cursor_pos);
       return line;
     }
 
@@ -840,23 +926,74 @@ std::optional<std::string> read_repl_line(RaftTui &tui, std::string &buffer,
     }
 
     if (ch == 127 || ch == 8) {
-      if (!buffer.empty()) {
-        buffer.pop_back();
-        tui.set_input(buffer);
+      if (cursor_pos > 0 && !buffer.empty()) {
+        buffer.erase(cursor_pos - 1, 1);
+        --cursor_pos;
+        tui.set_input(buffer, cursor_pos);
       }
       continue;
     }
 
     if (ch == 27) {
-      char discard[2]{};
-      (void)::read(STDIN_FILENO, discard, sizeof(discard));
+      const std::string sequence = read_escape_sequence(STDIN_FILENO);
+      if (sequence == "[A") {
+        if (!command_history.empty()) {
+          if (!history_index.has_value()) {
+            history_stash = buffer;
+            history_index = command_history.size() - 1;
+          } else if (*history_index > 0) {
+            --(*history_index);
+          }
+          buffer = command_history[*history_index];
+          cursor_pos = buffer.size();
+          tui.set_input(buffer, cursor_pos);
+        }
+      } else if (sequence == "[B") {
+        if (history_index.has_value()) {
+          if (*history_index + 1 < command_history.size()) {
+            ++(*history_index);
+            buffer = command_history[*history_index];
+          } else {
+            history_index.reset();
+            buffer = history_stash;
+            history_stash.clear();
+          }
+          cursor_pos = buffer.size();
+          tui.set_input(buffer, cursor_pos);
+        }
+      } else if (sequence == "[C") {
+        if (cursor_pos < buffer.size()) {
+          ++cursor_pos;
+          tui.set_input(buffer, cursor_pos);
+        }
+      } else if (sequence == "[D") {
+        if (cursor_pos > 0) {
+          --cursor_pos;
+          tui.set_input(buffer, cursor_pos);
+        }
+      } else if (sequence == "[H" || sequence == "[1~" || sequence == "[7~" ||
+                 sequence == "OH") {
+        cursor_pos = 0;
+        tui.set_input(buffer, cursor_pos);
+      } else if (sequence == "[F" || sequence == "[4~" || sequence == "[8~" ||
+                 sequence == "OF") {
+        cursor_pos = buffer.size();
+        tui.set_input(buffer, cursor_pos);
+      } else if (sequence == "[3~") {
+        if (cursor_pos < buffer.size()) {
+          buffer.erase(cursor_pos, 1);
+          tui.set_input(buffer, cursor_pos);
+        }
+      }
       continue;
     }
 
     const unsigned char uc = static_cast<unsigned char>(ch);
     if (uc >= 32 && uc <= 126) {
-      buffer.push_back(ch);
-      tui.set_input(buffer);
+      buffer.insert(buffer.begin() + static_cast<std::ptrdiff_t>(cursor_pos),
+                    ch);
+      ++cursor_pos;
+      tui.set_input(buffer, cursor_pos);
     }
   }
 
