@@ -76,23 +76,8 @@ add_library(zest_lib
 target_include_directories(zest_lib PUBLIC src src/types src/kv)
 target_link_libraries(zest_lib PUBLIC zest_proto)
 
-add_executable(zest_cli
-  src/main.cpp
-)
-target_link_libraries(zest_cli PRIVATE zest_lib)
-
-add_executable(zest_server
-  server.cpp
-)
-target_link_libraries(zest_server PRIVATE zest_proto Threads::Threads)
-
-add_executable(zest_client
-  client.cpp
-)
-target_link_libraries(zest_client PRIVATE zest_proto Threads::Threads)
-
 add_executable(zest_raft_node
-  src/raft/main.cpp
+  src/main.cpp
   src/raft/raft_node.cpp
 )
 target_include_directories(zest_raft_node PRIVATE src)

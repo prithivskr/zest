@@ -8,6 +8,9 @@ message Envelope {
   string from        = 102;
   string to          = 103;
 
+  reserved 10, 11, 12;
+  reserved "client_put", "client_get", "client_del";
+
   oneof body {
     RequestVote              request_vote         = 1;
     RequestVoteResponse      request_vote_resp    = 2;
@@ -16,9 +19,6 @@ message Envelope {
     InstallSnapshot          install_snapshot     = 5;
     InstallSnapshotResponse  install_snapshot_resp = 6;
 
-    ClientPut      client_put   = 10;
-    ClientGet      client_get   = 11;
-    ClientDelete   client_del   = 12;
     ClientResponse client_resp  = 13;
     ClientCommand  client_cmd   = 14;
     ReadIndexRequest  read_index_req  = 15;
@@ -87,40 +87,6 @@ message SnapshotState {
   uint64 last_included_index = 1;
   uint64 last_included_term  = 2;
   repeated string replay_commands = 3;
-}
-
-enum CommandType {
-  COMMAND_UNKNOWN = 0;
-  COMMAND_PUT     = 1;
-  COMMAND_DELETE  = 2;
-  COMMAND_NOOP    = 3;
-}
-
-message Command {
-  CommandType type      = 1;
-  string      key       = 2;
-  bytes       value     = 3;
-  string      client_id = 4;
-  uint64      seq_num   = 5;
-}
-
-message ClientPut {
-  string client_id = 1;
-  uint64 seq_num   = 2;
-  string key       = 3;
-  bytes  value     = 4;
-}
-
-message ClientGet {
-  string client_id = 1;
-  uint64 seq_num   = 2;
-  string key       = 3;
-}
-
-message ClientDelete {
-  string client_id = 1;
-  uint64 seq_num   = 2;
-  string key       = 3;
 }
 
 message ClientCommand {

@@ -1128,28 +1128,20 @@ void RaftNode::handle_connection(int client_fd) {
       if (!leader_snapshot.empty()) {
         response->set_leader_id(leader_snapshot);
       }
-    } else if (inbound.has_client_cmd() || inbound.has_client_put() ||
-               inbound.has_client_del() || inbound.has_client_get()) {
+    } else if (inbound.has_client_cmd()) {
       should_reply = true;
       auto *response = outbound.mutable_client_resp();
       response->set_ok(false);
       response->set_error(zest::CLIENT_ERROR_INTERNAL);
 
-      std::optional<std::string> command_line;
-      if (inbound.has_client_cmd()) {
-        command_line = inbound.client_cmd().command();
-      } else {
-        command_line = build_command_line_from_legacy_request(inbound);
-      }
-
-      if (!command_line.has_value() || command_line->empty()) {
-        set_response_internal_error(*response,
-                                    "failed to construct command line");
+      const std::string command_line = inbound.client_cmd().command();
+      if (command_line.empty()) {
+        set_response_internal_error(*response, "empty client command");
       } else if (!command_parser_) {
         set_response_internal_error(*response, "command parser unavailable");
       } else {
         bool should_forward = false;
-        auto parse_result = command_parser_->parse(*command_line);
+        auto parse_result = command_parser_->parse(command_line);
         if (std::holds_alternative<ParseError>(parse_result)) {
           const auto &error = std::get<ParseError>(parse_result);
           set_response_internal_error(*response, std::string("parse error: ") +
@@ -1163,7 +1155,7 @@ void RaftNode::handle_connection(int client_fd) {
           if (should_forward &&
               try_forward_client_request(inbound, *response)) {
             // Writes are forwarded to leader when not the leader locally.
-          } else if (!process_client_command_local(*command_line, *response)) {
+          } else if (!process_client_command_local(command_line, *response)) {
             if (response->error_msg().empty()) {
               set_response_internal_error(*response,
                                           "failed to execute client command");
@@ -2249,24 +2241,6 @@ void RaftNode::set_response_from_command_result(
   response.set_error(zest::CLIENT_ERROR_NONE);
   response.set_error_msg("");
   response.set_value(result.rendered_value);
-}
-
-std::optional<std::string> RaftNode::build_command_line_from_legacy_request(
-    const zest::Envelope &inbound) const {
-  if (inbound.has_client_put()) {
-    const auto &request = inbound.client_put();
-    return "SET " + request.key() + " " +
-           quote_token_for_command(request.value());
-  }
-  if (inbound.has_client_del()) {
-    const auto &request = inbound.client_del();
-    return "DEL " + request.key();
-  }
-  if (inbound.has_client_get()) {
-    const auto &request = inbound.client_get();
-    return "GET " + request.key();
-  }
-  return std::nullopt;
 }
 
 bool RaftNode::request_read_index_from_leader(std::uint64_t &leader_commit,

@@ -21,13 +21,7 @@ TEST_CASE("Protobuf messages round-trip through binary serialization") {
   entry->set_index(13);
   entry->set_term(7);
 
-  zest::Command command;
-  command.set_type(zest::COMMAND_PUT);
-  command.set_key("k");
-  command.set_value("v");
-  command.set_client_id("cli-1");
-  command.set_seq_num(99);
-  entry->set_command(command.SerializeAsString());
+  entry->set_command("SET k v");
 
   std::string bytes;
   REQUIRE(outbound.SerializeToString(&bytes));
@@ -40,12 +34,5 @@ TEST_CASE("Protobuf messages round-trip through binary serialization") {
   REQUIRE(inbound.has_append_entries());
   REQUIRE(inbound.append_entries().entries_size() == 1);
 
-  zest::Command parsed_command;
-  REQUIRE(parsed_command.ParseFromString(
-      inbound.append_entries().entries(0).command()));
-  REQUIRE(parsed_command.type() == zest::COMMAND_PUT);
-  REQUIRE(parsed_command.key() == "k");
-  REQUIRE(parsed_command.value() == "v");
-  REQUIRE(parsed_command.client_id() == "cli-1");
-  REQUIRE(parsed_command.seq_num() == 99);
+  REQUIRE(inbound.append_entries().entries(0).command() == "SET k v");
 }

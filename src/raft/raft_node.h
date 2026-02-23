@@ -145,8 +145,6 @@ private:
                             std::string_view message) const;
   void set_response_from_command_result(const CommandResult &result,
                                         zest::ClientResponse &response) const;
-  std::optional<std::string>
-  build_command_line_from_legacy_request(const zest::Envelope &inbound) const;
   bool rebuild_state_machine_locked();
   void fill_leader_hint_locked(zest::ClientResponse &response) const;
 
