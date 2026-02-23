@@ -1073,6 +1073,8 @@ void RaftNode::handle_connection(int client_fd) {
       const auto &request = inbound.read_index_req();
       bool persist_failed = false;
       bool success = false;
+      bool should_confirm_with_quorum = false;
+      bool quorum_confirmed = false;
       std::uint64_t term_snapshot = 0;
       std::uint64_t read_index = 0;
       std::string leader_snapshot;
@@ -1090,8 +1092,26 @@ void RaftNode::handle_connection(int client_fd) {
         term_snapshot = current_term_;
         if (!persist_failed && role_ == Role::Leader &&
             request.term() == current_term_) {
+          should_confirm_with_quorum = true;
+          leader_snapshot = node_id_;
+        } else {
+          leader_snapshot = leader_id_;
+        }
+      }
+
+      if (should_confirm_with_quorum) {
+        quorum_confirmed = confirm_leadership_with_majority(term_snapshot);
+      }
+
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        term_snapshot = current_term_;
+        if (!persist_failed && should_confirm_with_quorum && quorum_confirmed &&
+            role_ == Role::Leader && current_term_ == request.term()) {
           success = true;
           read_index = commit_index_;
+          leader_snapshot = node_id_;
+        } else if (role_ == Role::Leader) {
           leader_snapshot = node_id_;
         } else {
           leader_snapshot = leader_id_;
