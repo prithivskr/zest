@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <variant>
 
+std::string to_upper(std::string_view input);
+
 class CommandRegistry {
 public:
   bool define(CommandSpec spec);

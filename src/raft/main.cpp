@@ -1,6 +1,7 @@
 #include "raft/raft_node.h"
 
 #include "messages.pb.h"
+#include "commands/command_parser.h"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -1092,7 +1093,6 @@ int main(int argc, char **argv) {
   }
 
   tui.append_right("Node " + node_id + " REPL is ready. Type QUIT to exit.");
-  tui.append_right("Commands route through Raft; followers forward to leader.");
 
   std::uint64_t request_id = 1;
   std::string input_buffer;
@@ -1110,7 +1110,7 @@ int main(int argc, char **argv) {
 
     tui.append_right(node_id + "> " + line);
 
-    if (line == "QUIT" || line == "EXIT") {
+    if (to_upper(line) == "QUIT" || to_upper(line) == "EXIT") {
       break;
     }
 
