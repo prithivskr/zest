@@ -18,9 +18,14 @@ endif()
 
 set(ZEST_PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/proto")
 set(ZEST_PROTO_FILE "${ZEST_PROTO_DIR}/messages.proto")
+set(ZEST_API_PROTO_FILE "${ZEST_PROTO_DIR}/api.proto")
 set(ZEST_PROTO_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/proto")
 set(ZEST_PROTO_GEN_SRC "${ZEST_PROTO_GEN_DIR}/messages.pb.cc")
 set(ZEST_PROTO_GEN_HDR "${ZEST_PROTO_GEN_DIR}/messages.pb.h")
+set(ZEST_API_PROTO_GEN_SRC "${ZEST_PROTO_GEN_DIR}/api.pb.cc")
+set(ZEST_API_PROTO_GEN_HDR "${ZEST_PROTO_GEN_DIR}/api.pb.h")
+set(ZEST_API_GRPC_GEN_SRC "${ZEST_PROTO_GEN_DIR}/api.grpc.pb.cc")
+set(ZEST_API_GRPC_GEN_HDR "${ZEST_PROTO_GEN_DIR}/api.grpc.pb.h")
 
 if(TARGET protobuf::protoc)
   set(ZEST_PROTOC_EXECUTABLE "$<TARGET_FILE:protobuf::protoc>")
@@ -43,15 +48,38 @@ else()
   message(FATAL_ERROR "Unable to locate protobuf runtime library target")
 endif()
 
+find_package(gRPC CONFIG REQUIRED)
+
+set(ZEST_GRPC_CPP_PLUGIN "")
+if(TARGET gRPC::grpc_cpp_plugin)
+  set(ZEST_GRPC_CPP_PLUGIN "$<TARGET_FILE:gRPC::grpc_cpp_plugin>")
+else()
+  find_program(ZEST_GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
+endif()
+
 add_custom_command(
-  OUTPUT ${ZEST_PROTO_GEN_SRC} ${ZEST_PROTO_GEN_HDR}
+  OUTPUT
+    ${ZEST_PROTO_GEN_SRC}
+    ${ZEST_PROTO_GEN_HDR}
+    ${ZEST_API_PROTO_GEN_SRC}
+    ${ZEST_API_PROTO_GEN_HDR}
+    ${ZEST_API_GRPC_GEN_SRC}
+    ${ZEST_API_GRPC_GEN_HDR}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ZEST_PROTO_GEN_DIR}
   COMMAND ${ZEST_PROTOC_EXECUTABLE}
           --proto_path=${ZEST_PROTO_DIR}
           --cpp_out=${ZEST_PROTO_GEN_DIR}
           ${ZEST_PROTO_FILE}
-  DEPENDS ${ZEST_PROTO_FILE}
-  COMMENT "Generating protobuf sources from messages.proto"
+          ${ZEST_API_PROTO_FILE}
+  COMMAND ${ZEST_PROTOC_EXECUTABLE}
+          --proto_path=${ZEST_PROTO_DIR}
+          --grpc_out=${ZEST_PROTO_GEN_DIR}
+          --plugin=protoc-gen-grpc=${ZEST_GRPC_CPP_PLUGIN}
+          ${ZEST_API_PROTO_FILE}
+  DEPENDS
+    ${ZEST_PROTO_FILE}
+    ${ZEST_API_PROTO_FILE}
+  COMMENT "Generating protobuf and gRPC sources"
   VERBATIM
 )
 
@@ -63,6 +91,18 @@ target_include_directories(zest_proto PUBLIC "${ZEST_PROTO_GEN_DIR}")
 target_link_libraries(zest_proto PUBLIC ${ZEST_PROTOBUF_LIB})
 if(DEFINED Protobuf_INCLUDE_DIRS)
   target_include_directories(zest_proto PUBLIC ${Protobuf_INCLUDE_DIRS})
+endif()
+
+add_library(zest_api_proto STATIC
+  ${ZEST_API_PROTO_GEN_SRC}
+  ${ZEST_API_PROTO_GEN_HDR}
+  ${ZEST_API_GRPC_GEN_SRC}
+  ${ZEST_API_GRPC_GEN_HDR}
+)
+target_include_directories(zest_api_proto PUBLIC "${ZEST_PROTO_GEN_DIR}")
+target_link_libraries(zest_api_proto PUBLIC zest_proto ${ZEST_PROTOBUF_LIB} gRPC::grpc++)
+if(DEFINED Protobuf_INCLUDE_DIRS)
+  target_include_directories(zest_api_proto PUBLIC ${Protobuf_INCLUDE_DIRS})
 endif()
 
 add_library(zest_lib
