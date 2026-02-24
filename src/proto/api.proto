@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package zest.api.v1;
+
+import "messages.proto";
+
+message ExecuteRequest {
+  string command = 1;
+  string client_id = 2;
+  uint64 seq_num = 3;
+  string target_node = 4;
+  uint32 timeout_ms = 5;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ok = 1;
+  string detail = 2;
+}
+
+service RaftCommandService {
+  rpc Execute(ExecuteRequest) returns (zest.ClientResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
