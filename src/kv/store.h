@@ -12,31 +12,32 @@
 #include <utility>
 #include <vector>
 
-class Store {
+class Store
+{
 public:
-  using CommandInput = Command;
-  using Key = std::string;
-  using Value = StoreValue;
+    using CommandInput = Command;
+    using Key = std::string;
+    using Value = StoreValue;
 
-  bool apply_set(std::string_view key, Value value);
-  std::optional<int64_t> apply_incrby(std::string_view key, int64_t delta);
+    bool apply_set(std::string_view key, Value value);
+    std::optional<int64_t> apply_incrby(std::string_view key, int64_t delta);
 
-  bool apply_delete(std::string_view key);
-  void apply_clear();
+    bool apply_delete(std::string_view key);
+    void apply_clear();
 
-  std::optional<Value> query_get(std::string_view key) const;
+    std::optional<Value> query_get(std::string_view key) const;
 
-  bool query_exists(std::string_view key) const;
-  std::size_t query_size() const;
+    bool query_exists(std::string_view key) const;
+    std::size_t query_size() const;
 
-  std::optional<Value> execute(const Command &command);
-  std::vector<std::optional<Value>>
-  execute(const std::vector<Command> &commands);
-  std::vector<std::pair<Key, Value>> export_entries() const;
-  void import_entries(std::vector<std::pair<Key, Value>> entries);
+    std::optional<Value> execute(const Command& command);
+    std::vector<std::optional<Value>>
+    execute(const std::vector<Command>& commands);
+    std::vector<std::pair<Key, Value>> export_entries() const;
+    void import_entries(std::vector<std::pair<Key, Value>> entries);
 
 private:
-  std::unordered_map<Key, Value, zest::TransparentStringHash,
-                     zest::TransparentStringEqual>
-      values_;
+    std::unordered_map<Key, Value, zest::TransparentStringHash,
+        zest::TransparentStringEqual>
+        values_;
 };

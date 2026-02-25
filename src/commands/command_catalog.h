@@ -6,5 +6,5 @@
 
 class CommandRegistry;
 
-const std::vector<CommandSpec> &builtin_command_specs();
-bool register_builtin_commands(CommandRegistry &registry);
+const std::vector<CommandSpec>& builtin_command_specs();
+bool register_builtin_commands(CommandRegistry& registry);
