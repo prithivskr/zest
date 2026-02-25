@@ -123,6 +123,12 @@ add_executable(zest_raft_node
 target_include_directories(zest_raft_node PRIVATE src)
 target_link_libraries(zest_raft_node PRIVATE zest_lib Threads::Threads)
 
+add_executable(zest_grpc_gateway
+  src/grpc/main.cpp
+)
+target_include_directories(zest_grpc_gateway PRIVATE src)
+target_link_libraries(zest_grpc_gateway PRIVATE zest_api_proto Threads::Threads gRPC::grpc++)
+
 include(CTest)
 
 if(BUILD_TESTING)
