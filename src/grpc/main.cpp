@@ -160,7 +160,7 @@ int clamp_timeout_ms(std::uint32_t value, int fallback)
 
 void set_socket_timeout(int fd, int timeout_ms)
 {
-  timeval tv { };
+  timeval tv {};
   tv.tv_sec = timeout_ms / 1000;
   tv.tv_usec = (timeout_ms % 1000) * 1000;
   (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -169,7 +169,7 @@ void set_socket_timeout(int fd, int timeout_ms)
 
 int connect_to_server(const std::string& host, int port, int timeout_ms)
 {
-  addrinfo hints { };
+  addrinfo hints {};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
 
