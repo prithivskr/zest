@@ -106,6 +106,7 @@ if(DEFINED Protobuf_INCLUDE_DIRS)
 endif()
 
 add_library(zest_lib
+  src/types/bloom_filter.cpp
   src/types/sorted_set.cpp
   src/kv/store.cpp
   src/kv/store_value.cpp
@@ -135,6 +136,7 @@ if(BUILD_TESTING)
   find_package(Catch2 3 CONFIG REQUIRED)
 
   add_executable(zest_tests
+    tests/test_bloom_filter.cpp
     tests/test_sorted_set.cpp
     tests/test_store.cpp
     tests/test_command_parser.cpp
