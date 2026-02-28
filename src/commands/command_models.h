@@ -17,7 +17,6 @@ enum class CommandType
   Clear,
   Incr,
   IncrBy,
-  Replay,
   LPush,
   RPush,
   LPop,

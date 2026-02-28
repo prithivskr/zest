@@ -40,9 +40,9 @@ TEST_CASE("Parser handles inline commands with StoreValue")
       { { "key", ArgumentType::Identifier },
           { "delta", ArgumentType::StringObject } },
       true }));
-  REQUIRE(registry.define(CommandSpec { "REPLAY",
-      CommandType::Replay,
-      { { "path", ArgumentType::StringObject } },
+  REQUIRE(registry.define(CommandSpec { "GET",
+      CommandType::Get,
+      { { "key", ArgumentType::Identifier } },
       false }));
 
   CommandParser parser(registry);
@@ -63,12 +63,12 @@ TEST_CASE("Parser handles inline commands with StoreValue")
       std::get<ParsedCommand>(incr_result).arguments[1].value);
   REQUIRE(delta_obj.as_int().value() == 12);
 
-  auto replay_result = parser.parse("REPLAY \"wal/commands.wal\"");
-  REQUIRE(std::holds_alternative<ParsedCommand>(replay_result));
-  const auto& replay_cmd = std::get<ParsedCommand>(replay_result);
-  REQUIRE(replay_cmd.type == CommandType::Replay);
-  REQUIRE_FALSE(replay_cmd.mutating);
-  REQUIRE(std::get<StringObject>(replay_cmd.arguments[0].value).to_string() == "wal/commands.wal");
+  auto get_result = parser.parse("GET score");
+  REQUIRE(std::holds_alternative<ParsedCommand>(get_result));
+  const auto& get_cmd = std::get<ParsedCommand>(get_result);
+  REQUIRE(get_cmd.type == CommandType::Get);
+  REQUIRE_FALSE(get_cmd.mutating);
+  REQUIRE(std::get<IdentifierObject>(get_cmd.arguments[0].value).to_string() == "score");
 }
 
 TEST_CASE("Parser handles optional and variadic arguments")
@@ -138,11 +138,8 @@ TEST_CASE("Parser handles list command argument shapes")
   REQUIRE(std::get<ParsedCommand>(lset).type == CommandType::LSet);
   REQUIRE(std::get<ParsedCommand>(lset).mutating);
 
-  auto replay_unquoted = parser.parse("REPLAY wal/commands.wal");
-  REQUIRE(std::holds_alternative<ParsedCommand>(replay_unquoted));
-  REQUIRE(std::get<ParsedCommand>(replay_unquoted).type == CommandType::Replay);
-  REQUIRE(std::holds_alternative<TokenObject>(
-      std::get<ParsedCommand>(replay_unquoted).arguments[0].value));
+  auto unknown = parser.parse("NOTACMD arg");
+  REQUIRE(std::holds_alternative<ParseError>(unknown));
 }
 
 TEST_CASE("Parser handles sorted set command argument shapes")

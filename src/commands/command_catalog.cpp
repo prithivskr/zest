@@ -308,7 +308,6 @@ const std::vector<CommandSpec> command_specs = {
           { "target_false_positive_rate", ArgumentType::Token },
           { "words", ArgumentType::Token } },
       true },
-  { "REPLAY", CommandType::Replay, { { "path", ArgumentType::Token } }, false },
 };
 
 const std::vector<CommandSpec>& builtin_command_specs()

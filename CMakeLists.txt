@@ -5,6 +5,7 @@ project(zest LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+include(GNUInstallDirs)
 
 find_package(Threads REQUIRED)
 
@@ -110,25 +111,31 @@ add_library(zest_lib
   src/types/sorted_set.cpp
   src/kv/store.cpp
   src/kv/store_value.cpp
-  src/wal/write_ahead_log.cpp
   src/commands/command_parser.cpp
   src/commands/command_catalog.cpp
 )
 target_include_directories(zest_lib PUBLIC src src/types src/kv)
 target_link_libraries(zest_lib PUBLIC zest_proto)
 
-add_executable(zest_raft_node
+add_executable(zest_node
   src/main.cpp
   src/raft/raft_node.cpp
 )
-target_include_directories(zest_raft_node PRIVATE src)
-target_link_libraries(zest_raft_node PRIVATE zest_lib Threads::Threads)
+target_include_directories(zest_node PRIVATE src)
+target_link_libraries(zest_node PRIVATE zest_lib Threads::Threads)
 
-add_executable(zest_grpc_gateway
+add_executable(zest_grpc
   src/grpc/main.cpp
 )
-target_include_directories(zest_grpc_gateway PRIVATE src)
-target_link_libraries(zest_grpc_gateway PRIVATE zest_api_proto Threads::Threads gRPC::grpc++)
+target_include_directories(zest_grpc PRIVATE src)
+target_link_libraries(zest_grpc PRIVATE zest_api_proto Threads::Threads gRPC::grpc++)
+
+install(TARGETS zest_node zest_grpc
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES README.md Reference.md LICENSE
+  DESTINATION ${CMAKE_INSTALL_DOCDIR}
+)
 
 include(CTest)
 
@@ -140,7 +147,6 @@ if(BUILD_TESTING)
     tests/test_sorted_set.cpp
     tests/test_store.cpp
     tests/test_command_parser.cpp
-    tests/test_write_ahead_log.cpp
     tests/test_proto_messages.cpp
   )
   target_link_libraries(zest_tests PRIVATE zest_lib Catch2::Catch2WithMain)

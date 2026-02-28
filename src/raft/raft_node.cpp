@@ -2565,12 +2565,6 @@ bool RaftNode::execute_command_locked(const ParsedCommand& command,
     result.error_msg = "unsupported command";
     return true;
   }
-  if (command.type == CommandType::Replay)
-  {
-    result.ok = false;
-    result.error_msg = "REPLAY is not supported in raft mode";
-    return true;
-  }
 
   auto exec_result = store_.execute(command);
   if (command.pipe_store_key.has_value() && exec_result.has_value())
@@ -2819,12 +2813,6 @@ bool RaftNode::process_client_command_local(const std::string& command_line,
   }
 
   const ParsedCommand command = std::get<ParsedCommand>(parse_result);
-  if (command.type == CommandType::Replay)
-  {
-    set_response_internal_error(response,
-        "REPLAY is not supported in raft mode");
-    return false;
-  }
 
   const auto timeout = client_request_timeout(timing_);
   if (command.mutating)
@@ -2958,12 +2946,6 @@ bool RaftNode::apply_command_locked(const std::string& command_bytes,
   }
 
   const ParsedCommand command = std::get<ParsedCommand>(parse_result);
-  if (command.type == CommandType::Replay)
-  {
-    result.ok = false;
-    result.error_msg = "REPLAY is not supported in raft mode";
-    return false;
-  }
 
   return execute_command_locked(command, result);
 }
@@ -3184,7 +3166,7 @@ bool RaftNode::apply_snapshot_state_locked(const zest::SnapshotState& snapshot,
     }
 
     const ParsedCommand command = std::get<ParsedCommand>(parse_result);
-    if (command.type == CommandType::Unknown || command.type == CommandType::Replay || !command.mutating)
+    if (command.type == CommandType::Unknown || !command.mutating)
     {
       error = "snapshot contains non-mutating or unsupported command";
       return false;
