@@ -226,6 +226,33 @@ TEST_CASE("Parser handles hash command argument shapes")
   REQUIRE(hrand_cmd.arguments.size() == 3);
 }
 
+TEST_CASE("Parser handles bloom filter command argument shapes")
+{
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+
+  auto reserve = parser.parse("BFRESERVE seen 0.01 1000");
+  REQUIRE(std::holds_alternative<ParsedCommand>(reserve));
+  const auto& reserve_cmd = std::get<ParsedCommand>(reserve);
+  REQUIRE(reserve_cmd.type == CommandType::BFReserve);
+  REQUIRE(reserve_cmd.mutating);
+  REQUIRE(reserve_cmd.arguments.size() == 3);
+
+  auto madd = parser.parse("BFMADD seen alice bob charlie");
+  REQUIRE(std::holds_alternative<ParsedCommand>(madd));
+  const auto& madd_cmd = std::get<ParsedCommand>(madd);
+  REQUIRE(madd_cmd.type == CommandType::BFMAdd);
+  REQUIRE(madd_cmd.mutating);
+  REQUIRE(madd_cmd.arguments.size() == 4);
+
+  auto mexists = parser.parse("BFMEXISTS seen alice bob");
+  REQUIRE(std::holds_alternative<ParsedCommand>(mexists));
+  const auto& mexists_cmd = std::get<ParsedCommand>(mexists);
+  REQUIRE(mexists_cmd.type == CommandType::BFMExists);
+  REQUIRE_FALSE(mexists_cmd.mutating);
+}
+
 TEST_CASE("Parser returns meaningful errors")
 {
   CommandRegistry registry;

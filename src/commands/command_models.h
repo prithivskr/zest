@@ -73,7 +73,14 @@ enum class CommandType
   HKeys,
   HVals,
   HIncrBy,
-  HRandField
+  HRandField,
+  BFReserve,
+  BFAdd,
+  BFMAdd,
+  BFExists,
+  BFMExists,
+  BFInfo,
+  BFInit
 };
 
 enum class ArgumentType

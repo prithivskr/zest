@@ -287,6 +287,27 @@ std::string format_double_for_command(double value)
   return text;
 }
 
+std::string format_uint64_hex(std::uint64_t value)
+{
+  std::ostringstream out;
+  out << std::hex << std::nouppercase << value;
+  return out.str();
+}
+
+std::string encode_bloom_words_hex(const std::vector<std::uint64_t>& words)
+{
+  std::ostringstream out;
+  for (std::size_t i = 0; i < words.size(); ++i)
+  {
+    if (i > 0)
+    {
+      out << ":";
+    }
+    out << format_uint64_hex(words[i]);
+  }
+  return out.str();
+}
+
 std::optional<std::string> render_value(const StoreValue& value, bool quote)
 {
   if (const auto* str_obj = std::get_if<StringObject>(&value))
@@ -366,6 +387,22 @@ std::optional<std::string> render_value(const StoreValue& value, bool quote)
       out << quote_string(fields[i]) << ": "
           << quote_string(hash_obj->values.at(fields[i]).to_string());
     }
+    out << "}";
+    return out.str();
+  }
+  if (const auto* bloom_obj = std::get_if<BloomFilterObject>(&value))
+  {
+    std::ostringstream out;
+    out << "{";
+    out << "\"capacity\": " << bloom_obj->values.expected_insertions() << ", ";
+    out << "\"size_bits\": " << bloom_obj->values.bit_count() << ", ";
+    out << "\"size_bytes\": " << bloom_obj->values.byte_count() << ", ";
+    out << "\"hashes\": " << bloom_obj->values.hash_count() << ", ";
+    out << "\"insertions\": " << bloom_obj->values.insertions() << ", ";
+    out << "\"target_false_positive_rate\": "
+        << bloom_obj->values.target_false_positive_rate() << ", ";
+    out << "\"estimated_false_positive_rate\": "
+        << bloom_obj->values.estimated_false_positive_rate();
     out << "}";
     return out.str();
   }
@@ -3250,6 +3287,21 @@ RaftNode::build_snapshot_replay_commands_locked() const
         out << " " << quote_token_for_command(field) << " "
             << quote_token_for_command(hash_obj->values.at(field).to_string());
       }
+      commands.push_back(out.str());
+      continue;
+    }
+
+    if (const auto* bloom_obj = std::get_if<BloomFilterObject>(&entry.second))
+    {
+      std::ostringstream out;
+      out << "BFINIT " << key << " " << bloom_obj->values.bit_count() << " "
+          << bloom_obj->values.hash_count() << " "
+          << bloom_obj->values.insertions() << " "
+          << bloom_obj->values.expected_insertions() << " "
+          << format_double_for_command(
+                 bloom_obj->values.target_false_positive_rate())
+          << " "
+          << encode_bloom_words_hex(bloom_obj->values.words());
       commands.push_back(out.str());
       continue;
     }

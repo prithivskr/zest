@@ -662,3 +662,80 @@ TEST_CASE("Store executes hash numeric, deletion, and random commands")
     REQUIRE((value == "1" || value == "3"));
   }
 }
+
+TEST_CASE("Store executes bloom filter reserve/add/exists commands")
+{
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto reserve = run("BFRESERVE seen 0.01 1000");
+  REQUIRE(reserve.has_value());
+  REQUIRE(std::get<StringObject>(*reserve).to_string() == "OK");
+
+  auto add_first = run("BFADD seen alice");
+  REQUIRE(add_first.has_value());
+  REQUIRE(std::get<StringObject>(*add_first).as_int().value() == 1);
+
+  auto add_again = run("BFADD seen alice");
+  REQUIRE(add_again.has_value());
+  REQUIRE(std::get<StringObject>(*add_again).as_int().value() == 0);
+
+  auto exists = run("BFEXISTS seen alice");
+  REQUIRE(exists.has_value());
+  REQUIRE(std::get<StringObject>(*exists).as_int().value() == 1);
+
+  auto missing = run("BFEXISTS seen nobody");
+  REQUIRE(missing.has_value());
+  REQUIRE(std::get<StringObject>(*missing).as_int().value() == 0);
+}
+
+TEST_CASE("Store executes bloom filter multi and info commands")
+{
+  CommandRegistry registry;
+  REQUIRE(register_builtin_commands(registry));
+  CommandParser parser(registry);
+  Store store;
+
+  auto run = [&](std::string_view line) -> std::optional<StoreValue> {
+    auto parsed = parser.parse(line);
+    REQUIRE(std::holds_alternative<ParsedCommand>(parsed));
+    return store.execute(std::get<ParsedCommand>(parsed));
+  };
+
+  auto madd = run("BFMADD seen a b a");
+  REQUIRE(madd.has_value());
+  const auto& madd_values = std::get<ListObject>(*madd).values;
+  REQUIRE(madd_values.size() == 3);
+  REQUIRE(madd_values[0].as_int().value() == 1);
+  REQUIRE(madd_values[1].as_int().value() == 1);
+  REQUIRE(madd_values[2].as_int().value() == 0);
+
+  auto mexists = run("BFMEXISTS seen a b c");
+  REQUIRE(mexists.has_value());
+  const auto& mexists_values = std::get<ListObject>(*mexists).values;
+  REQUIRE(mexists_values.size() == 3);
+  REQUIRE(mexists_values[0].as_int().value() == 1);
+  REQUIRE(mexists_values[1].as_int().value() == 1);
+  REQUIRE((mexists_values[2].as_int().value() == 0
+      || mexists_values[2].as_int().value() == 1));
+
+  auto info = run("BFINFO seen");
+  REQUIRE(info.has_value());
+  const auto& info_values = std::get<ListObject>(*info).values;
+  REQUIRE(info_values.size() == 14);
+  REQUIRE(info_values[0].to_string() == "capacity");
+  REQUIRE(info_values[2].to_string() == "size_bits");
+  REQUIRE(info_values[4].to_string() == "size_bytes");
+  REQUIRE(info_values[6].to_string() == "hashes");
+  REQUIRE(info_values[8].to_string() == "insertions");
+  REQUIRE(info_values[10].to_string() == "target_false_positive_rate");
+  REQUIRE(info_values[12].to_string() == "estimated_false_positive_rate");
+}

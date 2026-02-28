@@ -1,6 +1,7 @@
 #include "store.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
@@ -132,6 +133,60 @@ std::optional<double> parse_double_token(std::string_view token)
     return std::nullopt;
   }
   return value;
+}
+
+std::optional<std::vector<std::uint64_t>>
+parse_hex_words_token(std::string_view token)
+{
+  std::vector<std::uint64_t> words;
+  if (token.empty())
+  {
+    return words;
+  }
+
+  std::size_t start = 0;
+  while (start <= token.size())
+  {
+    const std::size_t sep = token.find(':', start);
+    const std::size_t end = (sep == std::string_view::npos) ? token.size() : sep;
+    const std::string_view part = token.substr(start, end - start);
+    if (part.empty() || part.size() > 16)
+    {
+      return std::nullopt;
+    }
+
+    std::uint64_t value = 0;
+    for (char c : part)
+    {
+      if (std::isxdigit(static_cast<unsigned char>(c)) == 0)
+      {
+        return std::nullopt;
+      }
+
+      value <<= 4;
+      if (c >= '0' && c <= '9')
+      {
+        value |= static_cast<std::uint64_t>(c - '0');
+      }
+      else if (c >= 'a' && c <= 'f')
+      {
+        value |= static_cast<std::uint64_t>(10 + (c - 'a'));
+      }
+      else
+      {
+        value |= static_cast<std::uint64_t>(10 + (c - 'A'));
+      }
+    }
+    words.push_back(value);
+
+    if (sep == std::string_view::npos)
+    {
+      break;
+    }
+    start = sep + 1;
+  }
+
+  return words;
 }
 
 std::string format_double(double value)
@@ -623,6 +678,31 @@ std::optional<Store::Value> Store::execute(const Command& command)
     {
       values_.erase(it);
     }
+  };
+  auto get_or_create_bloom = [&](std::string_view key) -> BloomFilterObject* {
+    auto it = values_.find(key);
+    if (it == values_.end())
+    {
+      auto [inserted_it, _] = values_.emplace(
+          std::string(key), StoreValue { BloomFilterObject { } });
+      return std::get_if<BloomFilterObject>(&inserted_it->second);
+    }
+
+    auto* bloom_obj = std::get_if<BloomFilterObject>(&it->second);
+    if (!bloom_obj)
+    {
+      it->second = StoreValue { BloomFilterObject { } };
+      bloom_obj = std::get_if<BloomFilterObject>(&it->second);
+    }
+    return bloom_obj;
+  };
+  auto get_bloom_const = [&](std::string_view key) -> const BloomFilterObject* {
+    auto it = values_.find(key);
+    if (it == values_.end())
+    {
+      return nullptr;
+    }
+    return std::get_if<BloomFilterObject>(&it->second);
   };
 
   switch (command.type)
@@ -2792,6 +2872,181 @@ std::optional<Store::Value> Store::execute(const Command& command)
       }
     }
     return StoreValue { std::move(out) };
+  }
+  case CommandType::BFReserve:
+  {
+    const auto* key = get_identifier_arg(0);
+    auto error_rate_text = get_text_arg(1);
+    auto capacity_text = get_text_arg(2);
+    if (!key || !error_rate_text || !capacity_text)
+    {
+      return std::nullopt;
+    }
+
+    auto error_rate = parse_double_token(*error_rate_text);
+    auto capacity = parse_size_token(*capacity_text);
+    if (!error_rate || !capacity || *capacity == 0 || *error_rate <= 0.0
+        || *error_rate >= 1.0)
+    {
+      return std::nullopt;
+    }
+
+    values_[key->to_string()] = StoreValue {
+      BloomFilterObject { BloomFilter(*capacity, *error_rate) }
+    };
+    return StoreValue { StringObject::from("OK") };
+  }
+  case CommandType::BFAdd:
+  {
+    const auto* key = get_identifier_arg(0);
+    auto item = get_text_arg(1);
+    if (!key || !item)
+    {
+      return std::nullopt;
+    }
+
+    auto* bloom_obj = get_or_create_bloom(key->to_string());
+    if (!bloom_obj)
+    {
+      return std::nullopt;
+    }
+    const bool changed = bloom_obj->values.add(*item);
+    return StoreValue { StringObject::from(changed ? 1 : 0) };
+  }
+  case CommandType::BFMAdd:
+  {
+    const auto* key = get_identifier_arg(0);
+    if (!key)
+    {
+      return std::nullopt;
+    }
+
+    auto* bloom_obj = get_or_create_bloom(key->to_string());
+    if (!bloom_obj)
+    {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i)
+    {
+      auto item = get_text_arg(i);
+      if (!item)
+      {
+        return std::nullopt;
+      }
+      const bool changed = bloom_obj->values.add(*item);
+      out.values.push_back(StringObject::from(changed ? 1 : 0));
+    }
+    return StoreValue { std::move(out) };
+  }
+  case CommandType::BFExists:
+  {
+    const auto* key = get_identifier_arg(0);
+    auto item = get_text_arg(1);
+    if (!key || !item)
+    {
+      return std::nullopt;
+    }
+
+    const auto* bloom_obj = get_bloom_const(key->to_string());
+    const bool exists = bloom_obj && bloom_obj->values.possibly_contains(*item);
+    return StoreValue { StringObject::from(exists ? 1 : 0) };
+  }
+  case CommandType::BFMExists:
+  {
+    const auto* key = get_identifier_arg(0);
+    if (!key)
+    {
+      return std::nullopt;
+    }
+
+    const auto* bloom_obj = get_bloom_const(key->to_string());
+    ListObject out;
+    for (std::size_t i = 1; i < command.arguments.size(); ++i)
+    {
+      auto item = get_text_arg(i);
+      if (!item)
+      {
+        return std::nullopt;
+      }
+      const bool exists = bloom_obj && bloom_obj->values.possibly_contains(*item);
+      out.values.push_back(StringObject::from(exists ? 1 : 0));
+    }
+    return StoreValue { std::move(out) };
+  }
+  case CommandType::BFInfo:
+  {
+    const auto* key = get_identifier_arg(0);
+    if (!key)
+    {
+      return std::nullopt;
+    }
+
+    const auto* bloom_obj = get_bloom_const(key->to_string());
+    if (!bloom_obj)
+    {
+      return std::nullopt;
+    }
+
+    ListObject out;
+    out.values.push_back(StringObject::from("capacity"));
+    out.values.push_back(StringObject::from(
+        static_cast<int64_t>(bloom_obj->values.expected_insertions())));
+    out.values.push_back(StringObject::from("size_bits"));
+    out.values.push_back(
+        StringObject::from(static_cast<int64_t>(bloom_obj->values.bit_count())));
+    out.values.push_back(StringObject::from("size_bytes"));
+    out.values.push_back(
+        StringObject::from(static_cast<int64_t>(bloom_obj->values.byte_count())));
+    out.values.push_back(StringObject::from("hashes"));
+    out.values.push_back(
+        StringObject::from(static_cast<int64_t>(bloom_obj->values.hash_count())));
+    out.values.push_back(StringObject::from("insertions"));
+    out.values.push_back(
+        StringObject::from(static_cast<int64_t>(bloom_obj->values.insertions())));
+    out.values.push_back(StringObject::from("target_false_positive_rate"));
+    out.values.push_back(StringObject::from(
+        format_double(bloom_obj->values.target_false_positive_rate())));
+    out.values.push_back(StringObject::from("estimated_false_positive_rate"));
+    out.values.push_back(StringObject::from(
+        format_double(bloom_obj->values.estimated_false_positive_rate())));
+    return StoreValue { std::move(out) };
+  }
+  case CommandType::BFInit:
+  {
+    const auto* key = get_identifier_arg(0);
+    auto bit_count_text = get_text_arg(1);
+    auto hash_count_text = get_text_arg(2);
+    auto insertions_text = get_text_arg(3);
+    auto expected_insertions_text = get_text_arg(4);
+    auto target_fp_text = get_text_arg(5);
+    auto words_text = get_text_arg(6);
+    if (!key || !bit_count_text || !hash_count_text || !insertions_text
+        || !expected_insertions_text || !target_fp_text || !words_text)
+    {
+      return std::nullopt;
+    }
+
+    auto bit_count = parse_size_token(*bit_count_text);
+    auto hash_count = parse_size_token(*hash_count_text);
+    auto insertions = parse_size_token(*insertions_text);
+    auto expected_insertions = parse_size_token(*expected_insertions_text);
+    auto target_fp = parse_double_token(*target_fp_text);
+    auto words = parse_hex_words_token(*words_text);
+    if (!bit_count || !hash_count || !insertions || !expected_insertions
+        || !target_fp || !words || *bit_count == 0 || *hash_count == 0
+        || *expected_insertions == 0 || *target_fp <= 0.0
+        || *target_fp >= 1.0)
+    {
+      return std::nullopt;
+    }
+
+    values_[key->to_string()] = StoreValue {
+      BloomFilterObject { BloomFilter::from_raw(*bit_count, *hash_count,
+          std::move(*words), *insertions, *expected_insertions, *target_fp) }
+    };
+    return StoreValue { StringObject::from("OK") };
   }
   case CommandType::Replay:
     return std::nullopt;

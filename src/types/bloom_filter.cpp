@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace
 {
@@ -18,9 +19,41 @@ BloomFilter::BloomFilter(std::size_t expected_insertions,
     double false_positive_rate)
 {
   const std::size_t norm_inserts = std::max<std::size_t>(1, expected_insertions);
-  bit_count_ = optimal_bit_count(norm_inserts, false_positive_rate);
+  const double norm_fp_rate = (false_positive_rate > 0.0 && false_positive_rate < 1.0)
+      ? false_positive_rate
+      : 0.01;
+  expected_insertions_ = norm_inserts;
+  target_false_positive_rate_ = norm_fp_rate;
+  bit_count_ = optimal_bit_count(norm_inserts, norm_fp_rate);
   hash_count_ = optimal_hash_count(bit_count_, norm_inserts);
   words_.assign((bit_count_ + 63) / 64, 0);
+}
+
+BloomFilter BloomFilter::from_raw(std::size_t bit_count, std::size_t hash_count,
+    std::vector<std::uint64_t> words, std::size_t insertions,
+    std::size_t expected_insertions, double target_false_positive_rate)
+{
+  BloomFilter filter;
+  filter.bit_count_ = std::max<std::size_t>(64, bit_count);
+  filter.hash_count_ = std::max<std::size_t>(1, hash_count);
+  filter.insertions_ = insertions;
+  filter.expected_insertions_ = std::max<std::size_t>(1, expected_insertions);
+  filter.target_false_positive_rate_ = (target_false_positive_rate > 0.0
+                                           && target_false_positive_rate < 1.0)
+      ? target_false_positive_rate
+      : 0.01;
+
+  const std::size_t required_words = (filter.bit_count_ + 63) / 64;
+  if (words.size() < required_words)
+  {
+    words.resize(required_words, 0);
+  }
+  else if (words.size() > required_words)
+  {
+    words.resize(required_words);
+  }
+  filter.words_ = std::move(words);
+  return filter;
 }
 
 bool BloomFilter::add(std::string_view value)
@@ -81,6 +114,18 @@ std::size_t BloomFilter::hash_count() const { return hash_count_; }
 std::size_t BloomFilter::byte_count() const { return words_.size() * sizeof(std::uint64_t); }
 
 std::size_t BloomFilter::insertions() const { return insertions_; }
+
+std::size_t BloomFilter::expected_insertions() const
+{
+  return expected_insertions_;
+}
+
+double BloomFilter::target_false_positive_rate() const
+{
+  return target_false_positive_rate_;
+}
+
+const std::vector<std::uint64_t>& BloomFilter::words() const { return words_; }
 
 double BloomFilter::estimated_false_positive_rate() const
 {

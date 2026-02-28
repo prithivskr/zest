@@ -53,6 +53,11 @@ bool operator==(const HashObject& lhs, const HashObject& rhs)
   return lhs.values == rhs.values;
 }
 
+bool operator==(const BloomFilterObject& lhs, const BloomFilterObject& rhs)
+{
+  return lhs.values == rhs.values;
+}
+
 StringObject StringObject::from(std::string_view s)
 {
   int64_t n;

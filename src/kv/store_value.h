@@ -1,5 +1,6 @@
 #pragma once
 
+#include "types/bloom_filter.h"
 #include "types/sorted_set.h"
 
 #include "common/transparent_string.h"
@@ -67,5 +68,12 @@ struct HashObject
 
 bool operator==(const HashObject& lhs, const HashObject& rhs);
 
+struct BloomFilterObject
+{
+  BloomFilter values;
+};
+
+bool operator==(const BloomFilterObject& lhs, const BloomFilterObject& rhs);
+
 using StoreValue = std::variant<StringObject, ListObject, SortedSetObject,
-    SetObject, HashObject>;
+    SetObject, HashObject, BloomFilterObject>;
