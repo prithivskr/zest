@@ -24,9 +24,10 @@ jobs:
             ninja-build \
             pkg-config \
             protobuf-compiler \
+            protobuf-compiler-grpc \
             libprotobuf-dev \
+            libgrpc-dev \
             libgrpc++-dev \
-            grpc-proto \
             libabsl-dev
 
       - name: Install Catch2 v3
