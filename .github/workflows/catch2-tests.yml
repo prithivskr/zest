@@ -1,0 +1,45 @@
+name: Catch2 Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Build and run tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            pkg-config \
+            protobuf-compiler \
+            libprotobuf-dev \
+            libgrpc++-dev \
+            grpc-proto \
+            libabsl-dev
+
+      - name: Install Catch2 v3
+        run: |
+          git clone --depth 1 --branch v3.5.4 https://github.com/catchorg/Catch2.git /tmp/Catch2
+          cmake -S /tmp/Catch2 -B /tmp/Catch2/build -G Ninja -DBUILD_TESTING=OFF
+          sudo cmake --build /tmp/Catch2/build --target install
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Run Catch2 tests
+        run: ctest --test-dir build --output-on-failure
