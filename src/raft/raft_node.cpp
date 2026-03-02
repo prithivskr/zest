@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -183,6 +184,32 @@ bool write_file_atomically(const std::string& path,
     return false;
   }
 
+  return true;
+}
+
+bool append_serialized_log_record(std::string& out,
+    std::uint64_t index,
+    std::uint64_t term,
+    const std::string& command)
+{
+  zest::LogEntry entry;
+  entry.set_index(index);
+  entry.set_term(term);
+  entry.set_command(command);
+
+  std::string payload;
+  if (!entry.SerializeToString(&payload))
+  {
+    return false;
+  }
+  if (payload.size() > std::numeric_limits<std::uint32_t>::max())
+  {
+    return false;
+  }
+
+  const std::uint32_t net_size = htonl(static_cast<std::uint32_t>(payload.size()));
+  out.append(reinterpret_cast<const char*>(&net_size), sizeof(net_size));
+  out.append(payload);
   return true;
 }
 
@@ -1049,8 +1076,8 @@ void RaftNode::handle_connection(int client_fd)
             }
             else
             {
-              std::vector<LogRecord> candidate_log = log_entries_;
-              bool changed = false;
+              std::size_t first_new_entry = static_cast<std::size_t>(request.entries_size());
+              std::optional<std::uint64_t> truncate_from_index;
               std::uint64_t insert_index = prev_index + 1;
 
               for (int i = 0; i < request.entries_size(); ++i)
@@ -1062,34 +1089,49 @@ void RaftNode::handle_connection(int client_fd)
                   continue;
                 }
 
-                const std::uint64_t candidate_last_index = snapshot_index_ + static_cast<std::uint64_t>(candidate_log.size());
-
-                if (insert_index <= candidate_last_index)
+                if (insert_index <= last_log_index_locked())
                 {
                   const std::size_t offset = static_cast<std::size_t>(
                       insert_index - snapshot_index_ - 1);
-                  const auto& local_entry = candidate_log[offset];
-                  if (local_entry.term != incoming.term() || local_entry.command != incoming.command())
+                  const auto& local_entry = log_entries_[offset];
+                  if (local_entry.term != incoming.term()
+                      || local_entry.command != incoming.command())
                   {
-                    candidate_log.resize(offset);
-                    changed = true;
+                    truncate_from_index = insert_index;
+                    first_new_entry = static_cast<std::size_t>(i);
+                    break;
                   }
                 }
-
-                if (insert_index > snapshot_index_ + static_cast<std::uint64_t>(candidate_log.size()))
+                else
                 {
-                  LogRecord next;
-                  next.term = incoming.term();
-                  next.command = incoming.command();
-                  candidate_log.push_back(std::move(next));
-                  changed = true;
+                  first_new_entry = static_cast<std::size_t>(i);
+                  break;
                 }
 
                 ++insert_index;
               }
 
-              if (changed)
+              if (truncate_from_index.has_value())
               {
+                std::vector<LogRecord> candidate_log = log_entries_;
+                const std::size_t truncate_offset = static_cast<std::size_t>(
+                    *truncate_from_index - snapshot_index_ - 1);
+                if (truncate_offset < candidate_log.size())
+                {
+                  candidate_log.resize(truncate_offset);
+                }
+
+                for (std::size_t i = first_new_entry;
+                    i < static_cast<std::size_t>(request.entries_size());
+                    ++i)
+                {
+                  const auto& incoming = request.entries(static_cast<int>(i));
+                  LogRecord next;
+                  next.term = incoming.term();
+                  next.command = incoming.command();
+                  candidate_log.push_back(std::move(next));
+                }
+
                 if (!persist_log_entries_locked(candidate_log))
                 {
                   persist_failed = true;
@@ -1097,6 +1139,37 @@ void RaftNode::handle_connection(int client_fd)
                 else
                 {
                   log_entries_.swap(candidate_log);
+                }
+              }
+              else if (first_new_entry
+                  < static_cast<std::size_t>(request.entries_size()))
+              {
+                std::vector<LogRecord> appended;
+                appended.reserve(static_cast<std::size_t>(request.entries_size())
+                    - first_new_entry);
+                for (std::size_t i = first_new_entry;
+                    i < static_cast<std::size_t>(request.entries_size());
+                    ++i)
+                {
+                  const auto& incoming = request.entries(static_cast<int>(i));
+                  LogRecord next;
+                  next.term = incoming.term();
+                  next.command = incoming.command();
+                  appended.push_back(std::move(next));
+                }
+
+                if (!appended.empty())
+                {
+                  const std::uint64_t append_start_index = last_log_index_locked() + 1;
+                  if (!append_log_entries_locked(append_start_index, appended))
+                  {
+                    persist_failed = true;
+                  }
+                  else
+                  {
+                    log_entries_.insert(log_entries_.end(),
+                        appended.begin(), appended.end());
+                  }
                 }
               }
 
@@ -2301,19 +2374,20 @@ RaftNode::append_local_entry_locked(const std::string& command_bytes,
     return LocalAppendResult::kNotLeader;
   }
 
-  std::vector<LogRecord> candidate_log = log_entries_;
   LogRecord record;
   record.term = current_term_;
   record.command = command_bytes;
-  candidate_log.push_back(std::move(record));
+  const std::uint64_t append_index = last_log_index_locked() + 1;
 
-  if (!persist_log_entries_locked(candidate_log))
+  std::vector<LogRecord> to_append;
+  to_append.push_back(record);
+  if (!append_log_entries_locked(append_index, to_append))
   {
     return LocalAppendResult::kPersistFailed;
   }
 
-  log_entries_.swap(candidate_log);
-  new_index = last_log_index_locked();
+  log_entries_.push_back(std::move(record));
+  new_index = append_index;
   maybe_advance_commit_index_locked();
   return LocalAppendResult::kOk;
 }
@@ -3405,7 +3479,8 @@ bool RaftNode::load_persistent_log_locked()
   {
     if (offset + sizeof(std::uint32_t) > data.size())
     {
-      return false;
+      // A partial tail frame can happen on crash during append; ignore tail.
+      break;
     }
 
     std::uint32_t net_size = 0;
@@ -3415,14 +3490,16 @@ bool RaftNode::load_persistent_log_locked()
     const std::uint32_t payload_size = ntohl(net_size);
     if (offset + payload_size > data.size())
     {
-      return false;
+      // A partial tail frame can happen on crash during append; ignore tail.
+      break;
     }
 
     zest::LogEntry entry;
     if (!entry.ParseFromArray(data.data() + offset,
             static_cast<int>(payload_size)))
     {
-      return false;
+      // Treat an unreadable tail frame as truncated/corrupt append tail.
+      break;
     }
 
     LogRecord record;
@@ -3457,30 +3534,86 @@ bool RaftNode::persist_log_entries_locked(
   contents.reserve(entries.size() * 64 + kRaftLogMagic.size());
   contents.append(kRaftLogMagic.data(), kRaftLogMagic.size());
 
-  for (std::size_t i = 0; i < entries.size(); ++i)
+  std::uint64_t index = first_log_index_locked();
+  for (const auto& entry : entries)
   {
-    zest::LogEntry entry;
-    entry.set_index(first_log_index_locked() + static_cast<std::uint64_t>(i));
-    entry.set_term(entries[i].term);
-    entry.set_command(entries[i].command);
-
-    std::string payload;
-    if (!entry.SerializeToString(&payload))
+    if (!append_serialized_log_record(contents, index, entry.term, entry.command))
     {
       return false;
     }
-    if (payload.size() > std::numeric_limits<std::uint32_t>::max())
-    {
-      return false;
-    }
-
-    const std::uint32_t net_size = htonl(static_cast<std::uint32_t>(payload.size()));
-    contents.append(reinterpret_cast<const char*>(&net_size),
-        sizeof(net_size));
-    contents.append(payload);
+    ++index;
   }
 
   return write_file_atomically(log_file_path_, contents);
+}
+
+bool RaftNode::append_log_entries_locked(std::uint64_t start_index,
+    const std::vector<LogRecord>& entries)
+{
+  if (entries.empty())
+  {
+    return true;
+  }
+
+  std::string delta;
+  delta.reserve(entries.size() * 64);
+  std::uint64_t index = start_index;
+  for (const auto& entry : entries)
+  {
+    if (!append_serialized_log_record(delta, index, entry.term, entry.command))
+    {
+      return false;
+    }
+    ++index;
+  }
+
+  const int fd = ::open(log_file_path_.c_str(), O_RDWR | O_CREAT | O_APPEND, 0644);
+  if (fd < 0)
+  {
+    return false;
+  }
+
+  bool ok = true;
+  struct stat st { };
+  if (::fstat(fd, &st) != 0)
+  {
+    ok = false;
+  }
+  else if (st.st_size == 0)
+  {
+    ok = write_all_to_fd(fd, kRaftLogMagic.data(), kRaftLogMagic.size());
+  }
+  else if (st.st_size < static_cast<off_t>(kRaftLogMagic.size()))
+  {
+    ok = false;
+  }
+  else
+  {
+    std::string header(kRaftLogMagic.size(), '\0');
+    const ssize_t nread = ::pread(fd, header.data(),
+        static_cast<std::size_t>(header.size()), 0);
+    if (nread != static_cast<ssize_t>(header.size())
+        || header.compare(0, header.size(), kRaftLogMagic) != 0)
+    {
+      ok = false;
+    }
+  }
+
+  if (ok)
+  {
+    ok = write_all_to_fd(fd, delta.data(), delta.size());
+  }
+  if (ok)
+  {
+    ok = ::fsync(fd) == 0;
+  }
+
+  const int close_rc = ::close(fd);
+  if (close_rc < 0)
+  {
+    ok = false;
+  }
+  return ok;
 }
 
 bool RaftNode::persist_current_log_locked()

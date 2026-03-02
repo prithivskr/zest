@@ -178,6 +178,8 @@ class RaftNode
 
   bool load_persistent_log_locked();
   bool persist_log_entries_locked(const std::vector<LogRecord>& entries);
+  bool append_log_entries_locked(std::uint64_t start_index,
+      const std::vector<LogRecord>& entries);
   bool persist_current_log_locked();
   bool load_persistent_snapshot_locked();
   bool persist_snapshot_locked(const zest::SnapshotState& snapshot);
