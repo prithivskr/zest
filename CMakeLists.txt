@@ -130,7 +130,13 @@ add_executable(zest_grpc
 target_include_directories(zest_grpc PRIVATE src)
 target_link_libraries(zest_grpc PRIVATE zest_api_proto Threads::Threads gRPC::grpc++)
 
-install(TARGETS zest_node zest_grpc
+add_executable(zest_benchmark
+  src/bench/main.cpp
+)
+target_include_directories(zest_benchmark PRIVATE src)
+target_link_libraries(zest_benchmark PRIVATE zest_api_proto Threads::Threads gRPC::grpc++)
+
+install(TARGETS zest_node zest_grpc zest_benchmark
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(FILES README.md Reference.md LICENSE
